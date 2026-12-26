@@ -156,8 +156,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=29")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.5-wave-preview")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=30")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.6-wave-preview")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -173,7 +173,7 @@ change(main + "AndroidManifest.xml", "    </application>", """        <activity
     </application>""")
 change(main + "res/xml/provider_paths.xml", "</paths>",
        '    <cache-path name="frozen_waves" path="waves/"/>\n</paths>')
-change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Wave · Invite or encrypt</string>
+change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Wave · Secure session</string>
     <string name="frozen_sms">SMS/MMS · Unencrypted</string>
 </resources>""")
 change(main + "res/layout/layout_thread_send_message_holder.xml",

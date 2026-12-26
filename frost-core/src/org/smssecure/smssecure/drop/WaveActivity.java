@@ -4,7 +4,7 @@ package org.smssecure.smssecure.drop;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
-import android.media.MediaPlayer;
+
 import android.net.Uri;
 import android.os.Bundle;
 import android.security.keystore.UserNotAuthenticatedException;
@@ -23,16 +23,26 @@ import org.smssecure.smssecure.lock.*;
 public final class WaveActivity extends Activity {
   private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
   private static final int PICK = 41, SMS_ROLE = 42, ORANGE = 0xffff8730;
-  private final int[] beats = {10, 6, 2};
-  private final int[] tones = FrostWave.tones();
+  private Button request, timer, end;
+  private int minutes;
+  private long deadline, sessionEnd;
+  private FrostAudio.Address remote;
+  private final Runnable tick = new Runnable() {
+    public void run() {
+      if (deadline == 0) return;
+      long left = deadline - android.os.SystemClock.elapsedRealtime();
+      if (left <= 0) { clearMessage(); status.setText("Message expired"); return; }
+      long seconds = (left + 999) / 1000;
+      status.setText(String.format(Locale.US, "Clears in %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60));
+      result.postDelayed(this, Math.min(left,1000));
+    }
+  };
   private LinearLayout body;
-  private TextView status, mine, contact, duration, result;
+  private TextView status, mine, contact, result;
   private EditText draft;
-  private Spinner beat, tone;
-  private SeekBar length;
-  private Button play, send, sms;
+  private Button send, sms;
   private boolean openInbox;
-  private MediaPlayer player;
+
   private DropStore store;
   private FrostAudio.Address peer;
   private Uri picked;
@@ -62,33 +72,10 @@ public final class WaveActivity extends Activity {
       sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
       label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
     }
-    label("Your public wave", 25, ORANGE);
-    mine = label("Unlocking…", 15, Color.WHITE);
-    label("Stereo headphones · start at low volume", 14, Color.LTGRAY);
-    beat = choice(new String[]{"Alpha · 10 Hz", "Theta · 6 Hz", "Delta · 2 Hz"}, "beat", 0);
-    String[] names = new String[tones.length];
-    for (int i = 0; i < tones.length; i++) names[i] = "Solfeggio · " + tones[i] + " Hz";
-    tone = choice(names, "tone", 4);
-    duration = label("", 15, Color.WHITE);
-    length = new SeekBar(this);
-    length.setContentDescription("Wave length in seconds");
-    length.setMax(FrostWave.MAX - FrostWave.MIN);
-    length.setProgress(prefs.getInt("length", 0));
-    length.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-      public void onStartTrackingTouch(SeekBar v) { stop(); }
-      public void onStopTrackingTouch(SeekBar v) {}
-      public void onProgressChanged(SeekBar v, int i, boolean user) { describe(); }
-    });
-    body.addView(length);
-    describe();
-    LinearLayout actions = new LinearLayout(this);
-    actions.setOrientation(LinearLayout.HORIZONTAL);
-    body.addView(actions, -1, dp(48));
-    play = compact(actions, "Preview", v -> { if (player == null) wave(true); else stop(); });
-    compact(actions, "Share wave", v -> wave(false));
-    label("Share as a file. Compare safety codes.", 13, Color.LTGRAY);
-    label("Frozen exchange", 23, ORANGE);
+    label("Secure session", 25, ORANGE);
     contact = label(who, 16, Color.WHITE);
+    request = button("Request secure session", v -> startRequest());
+    label("Send the original 4-second WAV. It carries your signed public address. Import the reply here.", 14, Color.LTGRAY);
     button("Import wave or encrypted file", v -> {
       if (busy) return;
       if (!loaded) { resumeWork(); return; }
@@ -98,6 +85,7 @@ public final class WaveActivity extends Activity {
       } catch (ActivityNotFoundException e) { note("No file picker available."); }
     });
     status = label("Compare safety codes before messaging.", 15, ORANGE);
+    end = button("End session", v -> endSession());
     result = label("", 19, Color.WHITE);
     result.setSaveEnabled(false);
     draft = new EditText(this);
@@ -110,55 +98,99 @@ public final class WaveActivity extends Activity {
     draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
     draft.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
     body.addView(draft);
+    minutes = prefs.getInt("view-minutes", ViewTimer.DEFAULT);
+    timer = button(timerText(), v -> chooseTime());
     send = button("Share encrypted .ice", v -> encrypt());
-    updatePeer(null);
-    label("Experimental · Opens once within 24 hours. No saved private chat history. Ordinary SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
+    showState(null,null,0);
+    label("Opens once. Leaving clears the message early. Session keys expire 24 hours after the request. SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
+    label("Your public address", 18, ORANGE);
+    mine = label("Unlocking…", 15, Color.WHITE);
     button(standalone ? "Close" : "Back to SMS/MMS", v -> finish());
   }
 
-  private void describe() {
-    int seconds = length.getProgress() + FrostWave.MIN;
-    duration.setText(seconds + " seconds · " + (seconds >= FrostWave.FULL
-        ? "Full key in sound" : "Fingerprint in sound") + "\nEvery WAV includes your signed public key.");
+  private void clearMessage() {
+    deadline = 0;
+    result.removeCallbacks(tick);
+    result.setText("");
   }
 
-  private void wave(boolean preview) {
-    int i = beat.getSelectedItemPosition(), j = tone.getSelectedItemPosition(), n = length.getProgress();
-    if (!loaded) { resumeWork(); return; }
-    prefs.edit().putInt("beat", i).putInt("tone", j).putInt("length", n).apply();
+  private String timerText() { return "After opening · " + minutes/60 + " h " + minutes%60 + " min"; }
+
+  private void chooseTime() {
+    LinearLayout row = new LinearLayout(this);
+    row.setGravity(Gravity.CENTER);
+    NumberPicker hours = new NumberPicker(this), part = new NumberPicker(this);
+    hours.setMaxValue(34);
+    hours.setValue(minutes / 60);
+    hours.setFormatter(i -> i + " h");
+    part.setFormatter(i -> i*5 + " min");
+    Runnable adjust = () -> {
+      part.setMinValue(hours.getValue() == 0 ? 1 : 0);
+      part.setMaxValue(hours.getValue() == 34 ? 0 : 11);
+      part.setWrapSelectorWheel(false);
+    };
+    adjust.run();
+    part.setValue(minutes % 60 / 5);
+    hours.setOnValueChangedListener((v,old,next) -> adjust.run());
+    for (NumberPicker picker : new NumberPicker[]{hours,part}) {
+      picker.setWrapSelectorWheel(false);
+      picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+      row.addView(picker,dp(110),dp(160));
+    }
+    new AlertDialog.Builder(this).setTitle("Clear after opening").setView(row)
+      .setPositiveButton("Set", (d,w) -> {
+        minutes = hours.getValue()*60 + part.getValue()*5;
+        prefs.edit().putInt("view-minutes",minutes).apply();
+        timer.setText(timerText());
+      }).setNegativeButton("Cancel",null).show();
+  }
+
+  private void startRequest() {
+    if (!loaded || busy) return;
+    if (sessionEnd != 0) {
+      new AlertDialog.Builder(this).setTitle("Replace current keys?")
+        .setMessage("Earlier encrypted files will no longer open. Send a fresh request to continue.")
+        .setPositiveButton("Replace", (d,w) -> issue()).setNegativeButton("Cancel",null).show();
+    } else issue();
+  }
+
+  private void issue() {
     work(() -> {
-      try (FrostDrop me = store.unlock()) {
-        File file = cache("FrozenWave.wav", me.invite(beats[i], tones[j], n + FrostWave.MIN));
-        return () -> { if (preview) listen(file); else share(file, "audio/wav"); };
-      }
+      byte[] seed = FrostedPqIdentity.newSeed();
+      try (FrostDrop me = store.unlock(); FrostDrop temp = new FrostDrop(seed)) {
+        long now = System.currentTimeMillis();
+        byte[] bytes = me.handshake(temp, 1440, null, now);
+        WaveHandshake wave = WaveHandshake.parse(bytes, now);
+        File file = cache("FrozenWave.wav",bytes);
+        FrostAudio.Address old = store.peer();
+        store.end();
+        store.saveSession(seed,wave,true);
+        return () -> { showState(old,null,wave.expires); share(file,"audio/wav"); };
+      } finally { Arrays.fill(seed,(byte)0); }
     });
   }
 
-  private void listen(File f) {
-    stop();
-    try {
-      player = new MediaPlayer();
-      player.setDataSource(f.getPath());
-      player.setOnCompletionListener(p -> stop());
-      player.setOnErrorListener((p, what, extra) -> { stop(); return true; });
-      player.setOnPreparedListener(p -> { if (player == p && active) p.start(); });
-      player.prepareAsync();
-      play.setText("Stop preview");
-    } catch (Exception e) { stop(); note("Playback unavailable."); }
-  }
-
-  private void stop() {
-    if (player != null) { player.release(); player = null; play.setText("Preview"); }
+  private void endSession() {
+    new AlertDialog.Builder(this).setTitle("End secure session?")
+      .setMessage("This deletes the temporary keys on this device. Unopened files will become unreadable.")
+      .setPositiveButton("End", (d,w) -> work(() -> {
+        store.end();
+        return () -> showState(peer,null,0);
+      })).setNegativeButton("Cancel",null).show();
   }
 
   private void encrypt() {
     String text = draft.getText().toString();
-    FrostAudio.Address target = peer;
+    FrostAudio.Address target = remote;
+    int lifetime = minutes;
     if (target == null || text.trim().isEmpty()) { note("Enter a message first."); return; }
     work(() -> {
-      try (FrostDrop me = store.unlock()) {
-        if (!DropStore.same(target, store.peer())) throw new SecurityException();
-        byte[] packet = me.seal(target, text, System.currentTimeMillis());
+      try (DropStore.Session session = store.session()) {
+        if (session == null || !DropStore.same(target,session.remote)) throw new SecurityException();
+        byte[] packet;
+        try (FrostDrop temp = new FrostDrop(session.seed)) {
+          packet = temp.seal(target,ViewTimer.pack(text,lifetime),System.currentTimeMillis());
+        }
         File file = cache("Frozen.ice", Ice.encode(Ice.MESSAGE, packet, false));
         return () -> {
           if (share(file, "application/octet-stream") && draft.getText().toString().equals(text))
@@ -191,7 +223,7 @@ public final class WaveActivity extends Activity {
       Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
       if ("audio/wav".equals(mime)) {
-        send.putExtra(Intent.EXTRA_TEXT, "My public FrozenOpus wave ❄ Save the original WAV, open FrozenOpus → Import wave or encrypted file, then compare safety codes. Get it at https://frosted.finux.tech/");
+        send.putExtra(Intent.EXTRA_TEXT, "FrozenOpus secure session ❄ Save the original WAV, open FrozenOpus → Import wave or encrypted file, then compare safety codes. Get it at https://frosted.finux.tech/");
         send.putExtra(Intent.EXTRA_SUBJECT, "FrozenOpus public wave");
       }
       send.setClipData(ClipData.newRawUri("FrozenOpus", uri));
@@ -246,53 +278,98 @@ public final class WaveActivity extends Activity {
       }
       file = buf.toByteArray();
     }
-    try (FrostDrop me = store.unlock()) {
+    try (FrostDrop me = store.unlock(); DropStore.Session session = store.session()) {
       FrostAudio.Address old = store.peer();
+      long now = System.currentTimeMillis();
       if (file.length > 0 && file[0] == 'R') {
-        FrostAudio.Address candidate = FrostWave.verify(file);
-        me.checkPeer(candidate);
-        return () -> confirm(old, candidate);
+        WaveHandshake wave = WaveHandshake.parse(file,now);
+        me.checkPeer(wave.sender);
+        wave.validate(session == null ? null : session.pending,now);
+        return () -> confirm(old,wave);
       }
-      Ice ice = Ice.parse(file, false);
-      if (ice.kind != Ice.MESSAGE || old == null || !DropStore.same(old, peer))
-        throw new SecurityException();
-      String plain = me.open(old, ice.payload, System.currentTimeMillis(), store);
-      return () -> {
-        result.setText(plain);
-        status.setText("Verified · " + old.fotrId() + " · clears when you leave");
-        result.post(() -> result.requestRectangleOnScreen(new Rect(0, 0, result.getWidth(), result.getHeight())));
-      };
+      Ice ice = Ice.parse(file,false);
+      if (ice.kind != Ice.MESSAGE || session == null || remote == null ||
+          !DropStore.same(remote,session.remote) || !DropStore.same(old,peer)) throw new SecurityException();
+      try (FrostDrop temp = new FrostDrop(session.seed)) {
+        ViewTimer message = new ViewTimer(temp.open(session.remote,ice.payload,now,store));
+        return () -> {
+          clearMessage();
+          result.setText(message.text);
+          result.post(() -> {
+            if (!active || FrozenGate.needsUnlock() || result.length() == 0) { clearMessage(); return; }
+            result.requestRectangleOnScreen(new Rect(0,0,result.getWidth(),result.getHeight()),true);
+            deadline = android.os.SystemClock.elapsedRealtime() + ViewTimer.duration(message.minutes);
+            tick.run();
+          });
+        };
+      }
     }
   }
 
-  private void confirm(FrostAudio.Address old, FrostAudio.Address candidate) {
-    boolean changed = old != null && !DropStore.same(old, candidate);
+  private void confirm(FrostAudio.Address old, WaveHandshake wave) {
+    boolean changed = old != null && !DropStore.same(old,wave.sender);
     AlertDialog dialog = new AlertDialog.Builder(this)
-        .setTitle(changed ? "Key changed for " + who : "Verify " + who)
-        .setMessage("Compare all eight groups in person or on a trusted call.\n\n"
-            + candidate.fotrId() + "\n" + FrostDrop.safety(candidate)
-            + (changed ? "\n\nThis will replace your verified key." : ""))
-        .setNegativeButton("Cancel", null)
-        .setPositiveButton(changed ? "Codes match · replace" : "Codes match", (d, w) -> work(() -> {
-          store.verify(old, candidate);
-          return () -> { updatePeer(candidate); status.setText("Verified for encrypted files"); };
+        .setTitle(changed ? "Identity changed" : wave.reply ? "Verify reply" : "Secure session request")
+        .setMessage(who + "\n" + wave.sender.fotrId() + "\n" + FrostDrop.safety(wave.sender)
+            + "\n\nCompare all eight groups on a trusted call or in person."
+            + (changed ? " This replaces the saved identity." : "")
+            + (!wave.reply && sessionEnd != 0 ? " Accepting deletes the previous session keys." : ""))
+        .setNegativeButton("Decline",null)
+        .setPositiveButton(wave.reply ? "Codes match · connect" : "Accept & reply", (d,w) -> work(() -> {
+          try (DropStore.Session current = store.session(); FrostDrop me = store.unlock()) {
+            byte[] pending = current == null ? null : current.pending;
+            long now = System.currentTimeMillis();
+            wave.validate(pending,now);
+            if (!DropStore.same(old,store.peer())) throw new SecurityException();
+            byte[] seed = wave.reply ? current.seed : FrostedPqIdentity.newSeed();
+            try (FrostDrop temp = new FrostDrop(seed)) {
+              File reply = wave.reply ? null : cache("FrozenWave.wav",me.handshake(temp,1440,wave,now));
+              wave.consume(pending,System.currentTimeMillis(),store);
+              if (!wave.reply) store.end();
+              store.verify(old,wave.sender);
+              store.saveSession(seed,wave,false);
+              return () -> {
+                showState(wave.sender,wave.session,wave.expires);
+                if (reply != null) share(reply,"audio/wav");
+              };
+            } finally { Arrays.fill(seed,(byte)0); }
+          }
         })).create();
     dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     dialog.show();
   }
 
-  private void updatePeer(FrostAudio.Address next) {
-    if (!DropStore.same(peer, next)) { draft.setText(""); result.setText(""); }
-    peer = next;
-    contact.setText(who + (peer == null ? " · import their wave first" :
-        "\nVerified · " + peer.fotrId() + "\n" + FrostDrop.safety(peer)));
-    draft.setVisibility(peer == null ? View.GONE : View.VISIBLE);
-    send.setVisibility(draft.getVisibility());
+  private final Runnable expiry = () -> {
+    if (sessionEnd != 0 && System.currentTimeMillis() >= sessionEnd) {
+      sessionEnd = 0;
+      remote = null;
+      draft.setText("");
+      for (View v : new View[]{draft,timer,send,end}) v.setVisibility(View.GONE);
+      request.setText("Request secure session");
+      if (deadline == 0) status.setText("Session expired");
+      WORK.execute(() -> { try (DropStore.Session ignored = store.session()) {} catch (Exception ignored) {} });
+    }
+  };
+
+  private void showState(FrostAudio.Address identity, FrostAudio.Address key, long until) {
+    clearMessage();
+    draft.setText("");
+    peer = identity;
+    remote = key;
+    sessionEnd = until;
+    contact.setText(who + (identity == null ? "" : "\n" + identity.fotrId()));
+    status.setText(key != null ? "Verified · Encrypted files" : until != 0 ? "Waiting for a signed reply" : "No active session");
+    request.setText(until == 0 ? "Request secure session" : "Renew with a new Wave");
+    end.setVisibility(until == 0 ? View.GONE : View.VISIBLE);
+    for (View v : new View[]{draft,timer,send}) v.setVisibility(key == null ? View.GONE : View.VISIBLE);
+    body.removeCallbacks(expiry);
+    if (until != 0) body.postDelayed(expiry, Math.max(0,until-System.currentTimeMillis()));
   }
 
   @Override protected void onResume() {
     super.onResume();
     active = true;
+    body.post(expiry);
     body.post(this::resumeWork);
   }
 
@@ -312,7 +389,11 @@ public final class WaveActivity extends Activity {
         try (FrostDrop me = store.unlock()) {
           FrostAudio.Address saved = store.peer();
           String code = me.self.fotrId() + "\n" + FrostDrop.safety(me.self);
-          return () -> { mine.setText(code); updatePeer(saved); loaded = true; resumeWork(); };
+          try (DropStore.Session current = store.session()) {
+            FrostAudio.Address key = current == null ? null : current.remote;
+            long until = current == null ? 0 : current.end;
+            return () -> { mine.setText(code); showState(saved,key,until); loaded = true; resumeWork(); };
+          }
         }
       });
     } else if (picked != null) {
@@ -324,14 +405,12 @@ public final class WaveActivity extends Activity {
 
   @Override protected void onPause() {
     active = false;
-    stop();
-    if (result != null) { result.setText(""); status.setText("Compare safety codes before messaging."); }
+    if (result != null && result.length() > 0) { clearMessage(); status.setText("Message cleared"); }
     super.onPause();
   }
 
   private void work(Callable<Runnable> task) {
     if (busy || !active || FrozenGate.needsUnlock()) return;
-    stop();
     busy = true;
     WORK.execute(() -> {
       Runnable callback;
@@ -364,26 +443,9 @@ public final class WaveActivity extends Activity {
     body.addView(v);
     return v;
   }
-  private Spinner choice(String[] items, String name, int fallback) {
-    Spinner s = new Spinner(this);
-    ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
-    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-    s.setAdapter(adapter);
-    s.setSelection(prefs.getInt(name, fallback));
-    body.addView(s, -1, dp(50));
-    return s;
-  }
-  private Button compact(LinearLayout row, String name, View.OnClickListener listener) {
-    Button b = new Button(this);
-    b.setText(name);
-    b.setAllCaps(false);
-    b.setTextColor(Color.BLACK);
-    b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ORANGE));
-    b.setOnClickListener(listener);
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-    params.setMargins(dp(2), 0, dp(2), 0);
-    row.addView(b, params);
-    return b;
+  @Override protected void onDestroy() {
+    if (body != null) body.removeCallbacks(expiry);
+    super.onDestroy();
   }
 
   private Button button(String title, View.OnClickListener click) {

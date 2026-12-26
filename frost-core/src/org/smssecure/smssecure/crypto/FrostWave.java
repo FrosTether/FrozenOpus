@@ -46,6 +46,10 @@ public final class FrostWave {
   }
 
   static byte[] invite(FrostAudio.Address self, byte[] seed, int beat, int tone, int seconds) {
+    return invite(self, seed, beat, tone, seconds, null);
+  }
+
+  static byte[] invite(FrostAudio.Address self, byte[] seed, int beat, int tone, int seconds, byte[] fields) {
     check(beat, tone, seconds);
     int frames = seconds * RATE;
     byte[] file = new byte[44 + frames * 4];
@@ -61,6 +65,7 @@ public final class FrostWave {
       b.putShort((short) (signal + left[i % RATE] * fade));
       b.putShort((short) (signal + right[i % RATE] * fade));
     }
+    if (fields != null) WaveHandshake.embed(file, fields);
     ByteBuffer record = ByteBuffer.allocate(RECORD).putInt(MAGIC).put((byte) beat)
         .putShort((short) tone).put((byte) seconds).put(self.encode());
     record.put(FrostedPqIdentity.sign(seed, signed(file, record.array())));

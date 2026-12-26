@@ -13,6 +13,8 @@ public final class WaveVectors {
   public static void main(String[] args) throws Exception {
     try (FrostDrop a = new FrostDrop(new byte[32]);
          FrostDrop b = new FrostDrop(FrostedPqIdentity.newSeed());
+         FrostDrop sa = new FrostDrop(FrostedPqIdentity.newSeed());
+         FrostDrop sb = new FrostDrop(FrostedPqIdentity.newSeed());
          FrostDrop c = new FrostDrop(FrostedPqIdentity.newSeed())) {
       for (int beat : new int[]{2, 6, 10}) for (int tone : FrostWave.tones()) {
         byte[] wav = a.invite(beat, tone, 4);
@@ -36,6 +38,43 @@ public final class WaveVectors {
         require(Arrays.equals(FrostAudioModem.fromWav(full).payload, a.self.encode()));
       }
       long now = 1800000000000L;
+      for (int n = 5; n <= 2040; n += 5) {
+        ViewTimer msg = new ViewTimer(ViewTimer.pack("hello/❄",n));
+        require(msg.minutes == n && msg.text.equals("hello/❄") && ViewTimer.duration(n) == 60000L*n);
+      }
+      for (int n : new int[]{0, -5, 6, 2045}) reject(() -> ViewTimer.duration(n));
+      reject(() -> new ViewTimer("FVT1/1/hello"));
+      byte[] request = a.handshake(sa, 15, null, now);
+      WaveHandshake first = WaveHandshake.parse(request, now);
+      require(!first.reply && Arrays.equals(first.sender.hash(), a.self.hash()));
+      reject(() -> a.handshake(sa, 15, first, now));
+      byte[] answer = b.handshake(sb, 15, first, now);
+      WaveHandshake second = WaveHandshake.parse(answer, now);
+      require(second.reply && Arrays.equals(second.sender.hash(), b.self.hash()));
+      reject(() -> a.handshake(sa, 15, second, now));
+      reject(() -> second.validate(null, now));
+      reject(() -> second.validate(WaveHandshake.parse(a.handshake(sa, 15, null,now), now).pending(),now));
+      reject(() -> second.validate(first.pending(), now + FrostDrop.DAY));
+      reject(() -> WaveHandshake.parse(request, now + FrostDrop.DAY));
+      reject(() -> WaveHandshake.parse(request, now - 300001));
+      reject(() -> WaveHandshake.parse(a.invite(10,528,4), now));
+      Set<String> used = new HashSet<>();
+      FrostDrop.Receipt once = (id, until, t) -> used.add(Arrays.toString(id));
+      second.consume(first.pending(), now, once);
+      reject(() -> second.consume(first.pending(), now, once));
+      reject(() -> WaveHandshake.parse(c.handshake(sa, 15, first,now), now).consume(first.pending(),now,once));
+      require(first.expires == now + 900000L && first.expires == second.expires);
+      reject(() -> a.handshake(sa, 12, null, now));
+      reject(() -> a.handshake(a, 15, null, now));
+      reject(() -> WaveHandshake.parse(answer, now + 900000L));
+      byte[] privatePacket = sa.seal(second.session, ViewTimer.pack("temporary",2040), now);
+      reject(() -> b.open(first.session, privatePacket, now, once));
+      reject(() -> c.open(first.session, privatePacket, now, once));
+      ViewTimer opened = new ViewTimer(sb.open(first.session, privatePacket, now, once));
+      require(opened.minutes == 2040 && opened.text.equals("temporary"));
+      request[46] ^= 1;
+      reject(() -> WaveHandshake.parse(request, now));
+      System.out.println("Signed Wave handshake, binding, expiry and replay checks passed");
       byte[] packet = a.seal(b.self, " ❄ ", now);
       byte[] ice = Ice.encode(Ice.MESSAGE, packet, false);
       require(Arrays.equals(Ice.parse(ice, false).payload, packet));

@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.util.AtomicFile;
 import android.util.Base64;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
@@ -40,7 +41,10 @@ final class DropStore implements FrostDrop.Receipt {
 
   private void write(String name, byte[] value) throws Exception {
     AtomicFile f = record(name);
-    byte[] sealed = FrozenKeystore.seal(value, name.getBytes(StandardCharsets.UTF_8));
+    save(f, FrozenKeystore.seal(value, name.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private void save(AtomicFile f, byte[] sealed) throws IOException {
     FileOutputStream stream = f.startWrite();
     try {
       stream.write(sealed);
@@ -62,6 +66,57 @@ final class DropStore implements FrostDrop.Receipt {
   FrostAudio.Address peer() throws Exception {
     byte[] data = read(pin);
     return data == null ? null : FrostAudio.Address.parse(data);
+  }
+
+  private String alias() { return "frozenopus.session." + pin; }
+
+  void end() throws Exception {
+    FrozenKeystore.forget(alias());
+    new AtomicFile(new File(app.getNoBackupFilesDir(), alias())).delete();
+  }
+
+  static final class Session implements AutoCloseable {
+    final long end;
+    final byte[] seed, pending;
+    final FrostAudio.Address remote;
+    Session(long end, byte[] seed, byte[] pending, FrostAudio.Address remote) {
+      this.end = end;
+      this.seed = seed;
+      this.pending = pending;
+      this.remote = remote;
+    }
+    public void close() { Arrays.fill(seed, (byte)0); }
+  }
+
+  Session session() throws Exception {
+    AtomicFile f = record(alias());
+    if (!f.getBaseFile().exists() && !new File(f.getBaseFile()+".bak").exists()) return null;
+    byte[] data = f.readFully();
+    long until = ByteBuffer.wrap(data).getLong();
+    if (until <= System.currentTimeMillis()) { end(); return null; }
+    byte[] plain = FrozenKeystore.openWith(alias(), Arrays.copyOfRange(data,8,data.length), Arrays.copyOf(data,8));
+    try {
+      ByteBuffer in = ByteBuffer.wrap(plain);
+      byte[] seed = new byte[32];
+      in.get(seed);
+      if (in.remaining() == 40) return new Session(until, seed, Arrays.copyOfRange(plain,32,72), null);
+      byte[] identity = new byte[32];
+      in.get(identity);
+      if (!MessageDigest.isEqual(identity, peer().hash())) throw new SecurityException();
+      return new Session(until, seed, null, FrostAudio.Address.parse(Arrays.copyOfRange(plain,64,plain.length)));
+    } finally { Arrays.fill(plain,(byte)0); }
+  }
+
+  void saveSession(byte[] seed, WaveHandshake wave, boolean outgoing) throws Exception {
+    if (wave.expires <= System.currentTimeMillis()) throw new SecurityException();
+    byte[] aad = ByteBuffer.allocate(8).putLong(wave.expires).array();
+    byte[] plain = outgoing ? ByteBuffer.allocate(72).put(seed).put(wave.pending()).array()
+        : ByteBuffer.allocate(64 + FrostAudio.ADDRESS_LENGTH).put(seed).put(wave.sender.hash())
+            .put(wave.session.encode()).array();
+    try {
+      byte[] encrypted = FrozenKeystore.sealWith(alias(), plain, aad);
+      save(record(alias()), ByteBuffer.allocate(8 + encrypted.length).put(aad).put(encrypted).array());
+    } finally { Arrays.fill(plain,(byte)0); }
   }
 
   void verify(FrostAudio.Address expectedOld, FrostAudio.Address approved) throws Exception {

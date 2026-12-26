@@ -33,8 +33,12 @@ public final class FrozenKeystore {
   }
 
   public static byte[] seal(byte[] plaintext, byte[] context) throws GeneralSecurityException {
+    return sealWith(context == null ? ALIAS : VAULT, plaintext, context);
+  }
+
+  public static byte[] sealWith(String alias, byte[] plaintext, byte[] context) throws GeneralSecurityException {
     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-    cipher.init(Cipher.ENCRYPT_MODE, key(context == null ? ALIAS : VAULT));
+    cipher.init(Cipher.ENCRYPT_MODE, key(alias));
     if (context != null) cipher.updateAAD(context);
     byte[] iv = cipher.getIV();
     byte[] ct = cipher.doFinal(plaintext);
@@ -49,11 +53,21 @@ public final class FrozenKeystore {
   }
 
   public static byte[] open(byte[] sealed, byte[] context) throws GeneralSecurityException {
+    return openWith(context == null ? ALIAS : VAULT, sealed, context);
+  }
+
+  public static synchronized void forget(String alias) throws Exception {
+    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+    store.load(null);
+    if (store.containsAlias(alias)) store.deleteEntry(alias);
+  }
+
+  public static byte[] openWith(String alias, byte[] sealed, byte[] context) throws GeneralSecurityException {
     if (sealed == null || sealed.length < 13) {
       throw new GeneralSecurityException("Short sealed blob");
     }
     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-    cipher.init(Cipher.DECRYPT_MODE, key(context == null ? ALIAS : VAULT), new GCMParameterSpec(GCM_TAG_BITS, sealed, 0, 12));
+    cipher.init(Cipher.DECRYPT_MODE, key(alias), new GCMParameterSpec(GCM_TAG_BITS, sealed, 0, 12));
     if (context != null) cipher.updateAAD(context);
     return cipher.doFinal(sealed, 12, sealed.length - 12);
   }
