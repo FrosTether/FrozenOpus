@@ -1,0 +1,39 @@
+name: FrozenOpus foundation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply FrozenOpus foundation overlay
+        run: python3 tools/brand.py upstream
+      - name: Build FOSS debug APK
+        working-directory: upstream
+        run: bash gradlew --no-daemon assembleFossDebug
+      - name: Package APK and corresponding source
+        run: |
+          mkdir -p output
+          cp upstream/app/build/outputs/apk/foss/debug/*.apk output/
+          git -C upstream diff > output/frozenopus.patch
+          git -C upstream archive --format=tar.gz -o "$PWD/output/upstream-source.tar.gz" HEAD
+          cp tools/brand.py output/
+          (cd output && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrozenOpus-foundation-unverified
+          path: output/
