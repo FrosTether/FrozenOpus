@@ -333,3 +333,8 @@ change(thread, "        participants.add(contact)\n        showSelectedContacts(
        "        participants.add(contact)\n        updateWaveComposer()\n        showSelectedContacts()")
 change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
        "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")
+
+# PIN rooms, people and Spots over the Qore relay. --rooms-node=HOST:PORT sets the node of debug builds.
+import subprocess
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "rooms/install.py"), str(root),
+                *(a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--rooms-node="))], check=True)

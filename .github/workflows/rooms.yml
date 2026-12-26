@@ -1,0 +1,66 @@
+name: PIN rooms
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rooms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Links, Spots, profiles and phone numbers
+        run: |
+          node --input-type=module --check < rooms/assets/rooms/rooms.js
+          node rooms/test/links-test.mjs
+          node --test rooms/test/phone.test.mjs
+      - name: PIN rooms on several phones over real Qore relay nodes
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/rooms"
+          mkdir -p "$DIR/out" && cd "$DIR"
+          curl -fsSL -o bc.jar https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.80/bcprov-jdk15to18-1.80.jar
+          curl -fsSL -o json.jar https://repo1.maven.org/maven2/org/json/json/20160810/json-20160810.jar
+          printf '%s\n' "380e17ed748c07487e6764e95618abb43cf0cf39bf364cd5dfaff75724e7da11  bc.jar" "bf51c9013128cb15201225e51476f60ad9116813729040655a238d2829aef8b8  json.jar" | sha256sum -c -
+          git init -q node && cd node
+          git fetch -q --depth 1 https://github.com/FrosTether/frost-qore 99d747cfc62578706bf6f7938698aa413f43e54d
+          git checkout -q FETCH_HEAD
+          cargo build --locked --release -q -p qore-relay
+          cd "$GITHUB_WORKSPACE"
+          javac -nowarn -cp "$DIR/json.jar:$DIR/bc.jar" -d "$DIR/out" rooms/src/org/smssecure/smssecure/relay/*.java rooms/test/RelayTest.java
+          bash rooms/test/test.sh "$DIR/node/target/release/qore-relay" "$DIR/json.jar:$DIR/bc.jar"
+      - name: Build a debug app that talks to this computer
+        run: |
+          python3 tools/brand.py upstream --rooms-node=10.0.2.2:47301
+          cd upstream && bash gradlew --no-daemon assembleFossDebug
+          mv app/build/outputs/apk/foss/debug/*.apk "$RUNNER_TEMP/rooms/app.apk"
+      - name: Enable KVM for the emulator
+        run: sudo chmod 666 /dev/kvm
+      - name: Make a room and chat on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 rooms/test/android-rooms.py "$RUNNER_TEMP/rooms/app.apk" "$RUNNER_TEMP/rooms/node/target/release/qore-relay" "$RUNNER_TEMP/rooms/json.jar:$RUNNER_TEMP/rooms/bc.jar:$RUNNER_TEMP/rooms/out"
