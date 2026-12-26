@@ -22,7 +22,7 @@ import org.smssecure.smssecure.lock.*;
 /** Separate from Fossify's SMS draft, recipient and send paths. */
 public final class WaveActivity extends Activity {
   private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
-  private static final int PICK = 41, ORANGE = 0xffff8730;
+  private static final int PICK = 41, SMS_ROLE = 42, ORANGE = 0xffff8730;
   private final int[] beats = {10, 6, 2};
   private final int[] tones = FrostWave.tones();
   private LinearLayout body;
@@ -30,7 +30,8 @@ public final class WaveActivity extends Activity {
   private EditText draft;
   private Spinner beat, tone;
   private SeekBar length;
-  private Button play, send;
+  private Button play, send, sms;
+  private boolean openInbox;
   private MediaPlayer player;
   private DropStore store;
   private FrostAudio.Address peer;
@@ -57,13 +58,9 @@ public final class WaveActivity extends Activity {
     body.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
     scroll.addView(body);
     setContentView(scroll);
-    if (standalone && !getPackageName().equals(android.provider.Telephony.Sms.getDefaultSmsPackage(this))) {
-      button("Open SMS/MMS inbox", v -> {
-        if (!FrozenGate.needsUnlock()) {
-          startActivity(new Intent().setClassName(this, "org.fossify.messages.activities.MainActivity"));
-        }
-      });
-      label("Try a private wave below without switching SMS apps.", 15, Color.LTGRAY);
+    if (standalone) {
+      sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
+      label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
     }
     label("Your public wave", 25, ORANGE);
     mine = label("Unlocking…", 15, Color.WHITE);
@@ -84,12 +81,15 @@ public final class WaveActivity extends Activity {
     });
     body.addView(length);
     describe();
-    play = button("Preview wave", v -> { if (player == null) wave(true); else stop(); });
-    button("Share public wave", v -> wave(false));
-    label("Send the original WAV as a file. Anyone with it can recognize your public identity.", 14, Color.LTGRAY);
+    LinearLayout actions = new LinearLayout(this);
+    actions.setOrientation(LinearLayout.HORIZONTAL);
+    body.addView(actions, -1, dp(48));
+    play = compact(actions, "Preview", v -> { if (player == null) wave(true); else stop(); });
+    compact(actions, "Share wave", v -> wave(false));
+    label("Share as a file. Compare safety codes.", 13, Color.LTGRAY);
     label("Frozen exchange", 23, ORANGE);
     contact = label(who, 16, Color.WHITE);
-    button("Open a wave or encrypted file", v -> {
+    button("Import wave or encrypted file", v -> {
       if (busy) return;
       if (!loaded) { resumeWork(); return; }
       try {
@@ -97,7 +97,7 @@ public final class WaveActivity extends Activity {
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
       } catch (ActivityNotFoundException e) { note("No file picker available."); }
     });
-    status = label("Compare codes with each other before messaging.", 15, ORANGE);
+    status = label("Compare safety codes before messaging.", 15, ORANGE);
     result = label("", 19, Color.WHITE);
     result.setSaveEnabled(false);
     draft = new EditText(this);
@@ -148,7 +148,7 @@ public final class WaveActivity extends Activity {
   }
 
   private void stop() {
-    if (player != null) { player.release(); player = null; play.setText("Preview wave"); }
+    if (player != null) { player.release(); player = null; play.setText("Preview"); }
   }
 
   private void encrypt() {
@@ -190,6 +190,10 @@ public final class WaveActivity extends Activity {
       Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".provider", file);
       Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      if ("audio/wav".equals(mime)) {
+        send.putExtra(Intent.EXTRA_TEXT, "My public FrozenOpus wave ❄ Save the original WAV, open FrozenOpus → Import wave or encrypted file, then compare safety codes. Get it at https://frosted.finux.tech/");
+        send.putExtra(Intent.EXTRA_SUBJECT, "FrozenOpus public wave");
+      }
       send.setClipData(ClipData.newRawUri("FrozenOpus", uri));
       startActivity(Intent.createChooser(send, "Share original file"));
       return true;
@@ -198,8 +202,36 @@ public final class WaveActivity extends Activity {
 
   @Override protected void onActivityResult(int request, int code, Intent data) {
     super.onActivityResult(request, code, data);
+    if (request == SMS_ROLE) {
+      openInbox = hasSmsRole();
+      if (!openInbox) note("SMS unchanged. Select FrozenOpus under Android Settings → Apps → Default apps → SMS app.");
+    }
     if (request == PICK && code == RESULT_OK && data != null && data.getData() != null
         && "content".equals(data.getData().getScheme())) picked = data.getData();
+  }
+
+  private boolean hasSmsRole() {
+    return getPackageName().equals(android.provider.Telephony.Sms.getDefaultSmsPackage(this));
+  }
+
+  private void requestSmsRole() {
+    if (FrozenGate.needsUnlock() || !active) return;
+    if (hasSmsRole()) { openInbox = true; resumeWork(); return; }
+    try {
+      if (android.os.Build.VERSION.SDK_INT >= 29) {
+        android.app.role.RoleManager roles = getSystemService(android.app.role.RoleManager.class);
+        if (roles == null || !roles.isRoleAvailable(android.app.role.RoleManager.ROLE_SMS)) {
+          note("This device does not offer the SMS role.");
+          return;
+        }
+        startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_SMS), SMS_ROLE);
+      } else {
+        startActivityForResult(new Intent(android.provider.Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
+            .putExtra(android.provider.Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, getPackageName()), SMS_ROLE);
+      }
+    } catch (RuntimeException e) {
+      note("Open Android Settings → Apps → Default apps → SMS app.");
+    }
   }
 
   private Runnable receive(Uri uri) throws Exception {
@@ -266,6 +298,12 @@ public final class WaveActivity extends Activity {
 
   private void resumeWork() {
     if (!active || isFinishing() || FrozenGate.needsUnlock()) return;
+    if (sms != null) sms.setText(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app");
+    if (openInbox && hasSmsRole()) {
+      openInbox = false;
+      startActivity(new Intent().setClassName(this, "org.fossify.messages.activities.MainActivity"));
+      return;
+    }
     if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); }
     if (busy || !active || isFinishing()) return;
     if (!loaded) {
@@ -287,7 +325,7 @@ public final class WaveActivity extends Activity {
   @Override protected void onPause() {
     active = false;
     stop();
-    if (result != null) { result.setText(""); status.setText("Compare codes with each other before messaging."); }
+    if (result != null) { result.setText(""); status.setText("Compare safety codes before messaging."); }
     super.onPause();
   }
 
@@ -335,6 +373,19 @@ public final class WaveActivity extends Activity {
     body.addView(s, -1, dp(50));
     return s;
   }
+  private Button compact(LinearLayout row, String name, View.OnClickListener listener) {
+    Button b = new Button(this);
+    b.setText(name);
+    b.setAllCaps(false);
+    b.setTextColor(Color.BLACK);
+    b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ORANGE));
+    b.setOnClickListener(listener);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+    params.setMargins(dp(2), 0, dp(2), 0);
+    row.addView(b, params);
+    return b;
+  }
+
   private Button button(String title, View.OnClickListener click) {
     Button b = new Button(this);
     b.setAllCaps(false); b.setText(title); b.setTextColor(Color.BLACK);
