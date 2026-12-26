@@ -1,6 +1,7 @@
-name: Publish foundation preview
+name: Publish FrozenOpus Wave preview
 on:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/preview.yml'
   workflow_dispatch:
@@ -13,18 +14,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: FrozenOpus-foundation-unverified
-          run-id: 51924373229
+          name: FrozenOpus-standalone-unverified
+          run-id: 51930430404
           github-token: ${{ github.token }}
           path: dist
-      - name: Verify and publish existing build
+      - name: Verify exact tested preview and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd dist
           sha256sum -c SHA256SUMS
-          apk=( *.apk )
-          test "${#apk[@]}" -eq 1
-          test -f "${apk[0]}"
-          gh release create v0.1.0-preview "${apk[0]}#FrozenOpus-preview.apk" SHA256SUMS upstream-source.tar.gz frozenopus.patch brand.py --repo "$GITHUB_REPOSITORY" --target a37e54b4223a2295663eb61a6894de5966c5abc3 --title "FrozenOpus 0.1.0 preview" --notes "Debug-signed SMS/MMS foundation for installation testing only. No Frost encryption yet. SMS role approval remains unverified. Future production signing may require reinstalling." --prerelease
+          echo '46ea4f93880ead155273787ed4490d21493f3e4db55c7525bb5093b06624aeb9  FrozenOpus-Wave-28-foss-debug.apk' | sha256sum -c -
+          apks=( *.apk )
+          test "${#apks[@]}" -eq 1
+          if gh release view v0.2.0-wave-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Preview already exists; never overwrite."
+            exit 0
+          fi
+          gh release create v0.2.0-wave-preview "${apks[0]}" SHA256SUMS FrozenOpus-source.tar.gz upstream-source.tar.gz frozenopus.patch brand.py --repo "$GITHUB_REPOSITORY" --target e6adaecbe976c7f5e80655a01336684c742c79a1 --title "FrozenOpus Wave — Build 28" --notes "Exact debug APK from successful run 51930430404. Separate package tech.finux.frozenopus.wave.debug. Experimental signed wave invites and offline encrypted ICE exchange. SMS role/phone testing and live encrypted chat are pending. The existing APK is unchanged. Future automatic updates require a persistent signing key; do not replace this release with a differently signed APK." --prerelease
