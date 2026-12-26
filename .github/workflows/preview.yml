@@ -81,7 +81,9 @@ jobs:
         run: |
           set -euo pipefail
           "$TOOLS/apksigner" verify --verbose --print-certs "dist/$APK" | tee verification.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556' verification.txt
+          grep -Fx 'Number of signers: 1' verification.txt
+          actual=$(sed -nE 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: ([0-9A-Fa-f]{64})$/\2/p' verification.txt | sort -u)
+          test "$actual" = "d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556"
           "$TOOLS/zipalign" -c 4 "dist/$APK"
           cd dist
           sha256sum *.apk *.patch *.tar.gz > SHA256SUMS
