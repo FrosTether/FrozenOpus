@@ -12,3 +12,8 @@ for p in (root / "app/src/main/res").glob("values*/strings.xml"):
     s = p.read_text()
     s = re.sub(r'(<string name="app_launcher_name">)[^<]*(</string>)', r'\g<1>FrozenOpus\g<2>', s)
     p.write_text(s)
+
+# Compile the isolated legacy codecs with the new Android foundation.
+import shutil
+source = Path(__file__).resolve().parent.parent / "frost-core/src"
+shutil.copytree(source, root / "app/src/main/java", dirs_exist_ok=True)
