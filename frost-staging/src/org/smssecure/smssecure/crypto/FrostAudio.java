@@ -70,7 +70,7 @@ public final class FrostAudio {
     public byte[] encode()      { return bytes.clone(); }
     private byte[] exchange()   { return Arrays.copyOf(bytes, 32); }
     private byte[] kem()        { return Arrays.copyOfRange(bytes, 32, 32 + KEM_PK); }
-    private byte[] signingKey() { return Arrays.copyOfRange(bytes, KEYS - FrostedPqIdentity.PUBLIC_KEY_LENGTH, KEYS); }
+    byte[] signingKey() { return Arrays.copyOfRange(bytes, KEYS - FrostedPqIdentity.PUBLIC_KEY_LENGTH, KEYS); }
     /** Signatures are randomized, so the hash covers the keys only. */
     public byte[] hash()        { return sha256(tagged("FROSTED_AUDIO_ID_V1", Arrays.copyOf(bytes, KEYS))); }
 

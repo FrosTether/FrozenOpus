@@ -22,6 +22,8 @@ jobs:
           java-version: '17'
       - name: Apply FrozenOpus foundation overlay
         run: python3 tools/brand.py upstream
+      - name: Test wave and hybrid crypto before building
+        run: bash tools/crypto-jvm.sh
       - name: Build FOSS debug APK
         working-directory: upstream
         run: bash gradlew --no-daemon assembleFossDebug
@@ -29,7 +31,9 @@ jobs:
         run: |
           mkdir -p output
           cp upstream/app/build/outputs/apk/foss/debug/*.apk output/
-          git -C upstream diff > output/frozenopus.patch
+          git -C upstream add -N app/src/main/java
+          git -C upstream diff --binary > output/frozenopus.patch
+          git archive --format=tar.gz -o output/FrozenOpus-source.tar.gz HEAD
           git -C upstream archive --format=tar.gz -o "$PWD/output/upstream-source.tar.gz" HEAD
           cp tools/brand.py output/
           (cd output && sha256sum *.apk > SHA256SUMS)

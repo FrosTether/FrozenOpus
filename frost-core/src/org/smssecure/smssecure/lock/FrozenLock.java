@@ -42,7 +42,7 @@ public final class FrozenLock {
       }
 
       @Override public void onActivityStarted(Activity activity) {
-        if (started == 0) FrozenGate.onForeground(System.currentTimeMillis());
+        if (started == 0) FrozenGate.onForeground(android.os.SystemClock.elapsedRealtime());
         started++;
       }
 
@@ -64,7 +64,7 @@ public final class FrozenLock {
         started--;
         if (started <= 0) {
           started = 0;
-          FrozenGate.onBackground(System.currentTimeMillis());
+          FrozenGate.onBackground(android.os.SystemClock.elapsedRealtime());
         }
       }
 

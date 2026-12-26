@@ -15,6 +15,8 @@ public final class FrozenGate {
 
   public static boolean needsUnlock() { return locked; }
 
+  public static void lock() { locked = true; }
+
   public static void onAuthenticated() { locked = false; }
 
   public static void onBackground(long nowMs) { backgroundAt = nowMs; }

@@ -1,8 +1,8 @@
 """Brand the pinned Fossify source without changing its Kotlin namespace.
 
 Also installs the mandatory device-credential gate, Deacon Edition colors,
-and redacted notifications. Staged PQ/audio sources stay out of the APK
-until their JVM vectors pass and Bouncy Castle 1.80 is wired for the app.
+and redacted notifications. The native wave screen uses the same sources
+and Bouncy Castle version as the JVM vectors.
 """
 from pathlib import Path
 import sys
@@ -48,8 +48,7 @@ strings.write_text(s.replace(
     <string name="frozen_gate_retry">Unlock</string>
     <string name="frozen_gate_failed">Unlock was not accepted.</string>
     <string name="frozen_gate_keystore">Unlock did not authorize the app key. Try again.</string>
-</resources>
-""",
+</resources>""",
     1,
 ))
 
@@ -148,3 +147,55 @@ helper.write_text(s)
 
 source = Path(__file__).resolve().parent.parent / "frost-core/src"
 shutil.copytree(source, root / "app/src/main/java", dirs_exist_ok=True)
+
+# Install the native wave exchange and its pinned lightweight crypto implementation.
+def change(path, old, new):
+    file = root / path
+    data = file.read_text()
+    if data.count(old) != 1:
+        raise RuntimeError(f"Expected one match in {path} for {old!r}")
+    file.write_text(data.replace(old, new))
+
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=28")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.4-wave-preview")
+change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
+       'archivesName = "FrozenOpus-$versionCode"')
+change("app/build.gradle.kts", "dependencies {\n    implementation(",
+       'dependencies {\n    implementation("org.bouncycastle:bcprov-jdk15to18:1.80")\n    implementation(')
+change("app/src/debug/res/values/strings.xml", ">Messages_debug<", ">FrozenOpus<")
+shutil.copytree(source.parents[1] / "frost-staging/src", root / "app/src/main/java", dirs_exist_ok=True)
+main = "app/src/main/"
+change(main + "AndroidManifest.xml", "    </application>", """        <activity
+            android:name="org.smssecure.smssecure.drop.WaveActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>""")
+change(main + "res/xml/provider_paths.xml", "</paths>",
+       '    <cache-path name="frozen_waves" path="waves/"/>\n</paths>')
+change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Wave · Invite or encrypt</string>
+    <string name="frozen_sms">SMS/MMS · Unencrypted</string>
+</resources>""")
+change(main + "res/layout/layout_thread_send_message_holder.xml",
+       'android:hint="@string/type_a_message"', 'android:hint="@string/frozen_sms"')
+change(main + "res/menu/menu_thread.xml", '    <item\n        android:id="@+id/dial_number"',
+       """    <item
+        android:id="@+id/frozen_wave"
+        android:title="@string/frozen_wave"
+        android:icon="@android:drawable/ic_lock_lock"
+        android:visible="false"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/dial_number" """.rstrip())
+thread = main + "kotlin/org/fossify/messages/activities/ThreadActivity.kt"
+change(thread, "binding.threadToolbar.menu.apply {", """binding.threadToolbar.menu.apply {
+            findItem(R.id.frozen_wave).isVisible =
+                participants.size == 1 && !firstPhoneNumber.isNullOrBlank() && !isSpecialNumber() && !isRecycleBin""")
+change(thread, "            R.id.block_number -> blockNumber()", """            R.id.frozen_wave -> {
+                val number = participants.singleOrNull()?.phoneNumbers?.firstOrNull()?.value
+                if (!number.isNullOrBlank() && !isRecycleBin && !isSpecialNumber()) {
+                    startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java)
+                        .putExtra("participant", number))
+                }
+            }
+            R.id.block_number -> blockNumber()""")

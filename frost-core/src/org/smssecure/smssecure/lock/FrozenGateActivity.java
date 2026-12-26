@@ -94,6 +94,13 @@ public final class FrozenGateActivity extends FragmentActivity {
   private void prompt() {
     if (prompting || isFinishing()) return;
     prompting = true;
+    if (android.os.Build.VERSION.SDK_INT < 30) {
+      KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+      Intent confirm = km.createConfirmDeviceCredentialIntent(getString(R.string.frozen_gate_title), null);
+      if (confirm != null) startActivityForResult(confirm, 7);
+      else prompting = false;
+      return;
+    }
     BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
         .setTitle(getString(R.string.frozen_gate_title))
         .setSubtitle(getString(R.string.frozen_gate_body))
@@ -107,13 +114,7 @@ public final class FrozenGateActivity extends FragmentActivity {
         new BiometricPrompt.AuthenticationCallback() {
           @Override
           public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-            prompting = false;
-            if (keystoreAgrees()) {
-              FrozenGate.onAuthenticated();
-              finish();
-            } else if (status != null) {
-              status.setText(getString(R.string.frozen_gate_keystore));
-            }
+            authorized();
           }
 
           @Override
@@ -128,6 +129,23 @@ public final class FrozenGateActivity extends FragmentActivity {
           }
         });
     prompt.authenticate(info);
+  }
+
+  @Override protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (request != 7) return;
+    if (result == RESULT_OK) authorized();
+    else { prompting = false; moveTaskToBack(true); }
+  }
+
+  private void authorized() {
+    prompting = false;
+    if (keystoreAgrees()) {
+      FrozenGate.onAuthenticated();
+      finish();
+    } else if (status != null) {
+      status.setText(getString(R.string.frozen_gate_keystore));
+    }
   }
 
   /** Fail closed: the UI prompt is not enough without a Keystore round trip. */
