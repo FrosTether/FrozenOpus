@@ -177,8 +177,10 @@ change("app/build.gradle.kts", "    compileOptions {", """    packaging {
             "libsignal_jni*.so", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         jniLibs.excludes += "**/libsignal_jni_testing.so"
     }
-    compileOptions {""")
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true""")
 change("app/build.gradle.kts", "dependencies {\n    implementation(", """dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("org.signal:libsignal-client:0.110.0")
     implementation("org.signal:libsignal-android:0.110.0")
     implementation("org.jitsi:org.otr4j:0.24")

@@ -1,12 +1,15 @@
 name: Signed FrozenOpus Leet
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preview.yml']
 permissions:
   contents: read
 
 jobs:
   assemble:
-    if: github.ref == 'refs/heads/main' && github.repository == 'FrosTether/FrozenOpus'
+    if: github.ref == 'refs/heads/main' && github.repository == 'FrosTether/FrozenOpus' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[leet-32]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -152,3 +155,45 @@ jobs:
           test -n "$base"
           adb shell "CLASSPATH=/data/local/tmp/vectors.zip:$base LD_LIBRARY_PATH=/data/local/tmp app_process /system/bin org.smssecure.smssecure.crypto.ProtocolVectors" | tee protocol.log
           grep -F "PASS OTRv3 inside Signal" protocol.log
+
+  publish32:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[leet-32]')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrozenOpus-Leet-signed
+          path: dist
+      - name: Publish verified preview for Obtainium
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test -s FrozenOpus-Leet-32.apk
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          cat > notes.md <<'NOTES'
+          Install Leet alongside Wave 28. Keep the old app and keys. Leet creates a new local identity. A public Wave cannot restore a private key.
+
+          **Obtainium** — add https://github.com/FrosTether/FrozenOpus with prereleases enabled and APK filter `^FrozenOpus-Leet-[0-9]+[.]apk$`. Package `tech.finux.frozenopus`, version code 32.
+
+          **Use matching versions on both phones**
+
+          1. Unlock and choose Leet as default SMS handler for MMS. Open a one-person conversation and tap **Secure session · Wave**. Exchange the signed 4-second request and reply. Compare all eight safety-code groups over a trusted channel before accepting.
+          2. Once verified, **Encrypt & send** uses libsignal with per-message ratcheting. Tap received captions to read. Default display time is 15 minutes. Leaving clears it early. Ordinary SMS/MMS remains unencrypted.
+          3. Optional **Add OTRv3** runs inside the Signal session. Read outstanding messages first. Open five setup files in order. A process restart or interrupted OTR setup requires a new Wave. Each step may cost an MMS.
+          4. If your carrier strips or transcodes attachments, use the offline screen on both phones and exchange original WAV and ICE files.
+
+          Experimental, unaudited preview. Carrier delivery on physical phones remains untested. Metadata stays visible. Uses a custom transport independent of the Signal service. No interoperability with bare OTR clients or guarantee of deniability. Wave sessions expire after 24 hours.
+
+          Certificate SHA-256 `d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556`
+
+          [libsignal source](https://github.com/signalapp/libsignal/tree/v0.110.0) · [otr4j source](https://repo.maven.apache.org/maven2/org/jitsi/org.otr4j/0.24/org.otr4j-0.24-sources.jar)
+          NOTES
+          echo "Build and tests https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" >> notes.md
+          gh release create v1.10.8-leet FrozenOpus-Leet-32.apk *.tar.gz frozenopus.patch SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "FrozenOpus Leet — Build 32" --notes-file notes.md
