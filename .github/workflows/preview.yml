@@ -1,0 +1,30 @@
+name: Publish foundation preview
+on:
+  push:
+    paths:
+      - '.github/workflows/preview.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrozenOpus-foundation-unverified
+          run-id: 51924373229
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify and publish existing build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          apk=( *.apk )
+          test "${#apk[@]}" -eq 1
+          test -f "${apk[0]}"
+          gh release create v0.1.0-preview "${apk[0]}#FrozenOpus-preview.apk" SHA256SUMS upstream-source.tar.gz frozenopus.patch brand.py --repo "$GITHUB_REPOSITORY" --target a37e54b4223a2295663eb61a6894de5966c5abc3 --title "FrozenOpus 0.1.0 preview" --notes "Debug-signed SMS/MMS foundation for installation testing only. No Frost encryption yet. SMS role approval remains unverified. Future production signing may require reinstalling." --prerelease
