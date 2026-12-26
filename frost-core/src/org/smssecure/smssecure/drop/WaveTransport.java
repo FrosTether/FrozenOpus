@@ -42,6 +42,8 @@ public final class WaveTransport {
     if (control) {
       WaveHandshake h = WaveHandshake.parse(payload,System.currentTimeMillis());
       WaveRoute.requireKind(caption,true,h.reply);
+    } else if (WaveRoute.OTR.equals(caption)) {
+      if (Ice.parse(payload,false).kind != Ice.CONTROL) throw new SecurityException();
     } else if (!WaveRoute.MESSAGE.equals(caption) || Ice.parse(payload,false).kind != Ice.MESSAGE) {
       throw new SecurityException();
     }
@@ -59,14 +61,12 @@ public final class WaveTransport {
           if (session == null || session.remote == null) throw new SecurityException();
           int minutes = app.getSharedPreferences("wave-style",Context.MODE_PRIVATE)
               .getInt("view-minutes",ViewTimer.DEFAULT);
-          try (FrostDrop local = new FrostDrop(session.seed)) {
-            byte[] packet = local.seal(session.remote,ViewTimer.pack(text,minutes),System.currentTimeMillis());
-            if (session.end <= System.currentTimeMillis()) throw new SecurityException();
-            queue(app,who,sim,WaveRoute.MESSAGE,Ice.encode(Ice.MESSAGE,packet,false));
-            ok = true;
-          }
+          byte[] envelope = session.encrypt(text,minutes);
+          if (session.end <= System.currentTimeMillis()) throw new SecurityException();
+          queue(app,who,sim,WaveRoute.MESSAGE,envelope);
+          ok = true;
         }
-      } catch (Exception ignored) { /* Leave the private draft intact and never call SMS. */ }
+      } catch (Exception | LinkageError ignored) { /* Leave the private draft intact and never call SMS. */ }
       boolean queued = ok;
       new android.os.Handler(app.getMainLooper()).post(() -> callback.accept(queued));
     });

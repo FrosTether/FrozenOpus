@@ -22,8 +22,9 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - run: bash tools/crypto-jvm.sh
+      - run: bash tools/protocol-jvm.sh
       - run: python3 tools/brand.py upstream --leet
       - run: python3 tools/check-leet.py upstream
       - name: Compile release without access to signing credentials
@@ -32,8 +33,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir unsigned
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/d8" --min-api 26 --output unsigned/vectors.zip build/test/org/smssecure/smssecure/crypto/ProtocolVectors*.class
           cp upstream/app/build/outputs/apk/foss/release/*-unsigned.apk unsigned/app.apk
-          git -C upstream add -N app/src/main/java app/src/main/kotlin/WaveMms.kt
+          git -C upstream add -N app/src/main/java app/src/main/assets/protocol-notices app/src/main/kotlin/WaveMms.kt
           git -C upstream diff --binary > unsigned/frozenopus.patch
           git archive -o unsigned/FrozenOpus-source.tar.gz HEAD
           git -C upstream archive -o "$PWD/unsigned/upstream-source.tar.gz" HEAD
@@ -61,10 +64,12 @@ jobs:
           grep -E "^package: name='tech.finux.frozenopus' versionCode='[0-9]+'" badging
           ! grep -q '^application-debuggable' badging || exit 1
           code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging)
-          test "$code" -ge 31
+          test "$code" -ge 32
           echo "APK=FrozenOpus-Leet-$code.apk" >> "$GITHUB_ENV"
           mkdir dist
           cp inputs/*.tar.gz inputs/*.patch dist/
+          unzip -Z1 inputs/app.apk > entries
+          for abi in arm64-v8a x86_64; do grep -Fx "lib/$abi/libsignal_jni.so" entries; done
       - name: Sign with dedicated Leet identity
         env:
           STORE_B64: ${{ secrets.FROZENOPUS_KEYSTORE_B64 }}
@@ -102,6 +107,10 @@ jobs:
         with:
           name: FrozenOpus-Leet-signed
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-leet
+          path: runtime
       - name: Install alongside Wave 28 on an isolated Android 15 emulator
         run: |
           set -euo pipefail
@@ -112,11 +121,17 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >sdk.log
-          echo no | avdmanager create avd -n leet -k 'system-images;android-35;google_apis;x86_64' --force
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n leet --path "$ANDROID_AVD_HOME/leet.avd" -k 'system-images;android-35;google_apis;x86_64' --force
+          test -f "$ANDROID_AVD_HOME/leet.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/leet.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/leet.ini"
+          emulator -list-avds | grep -Fx leet
           emulator -avd leet -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 > emulator.log 2>&1 &
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done' || { tail -60 emulator.log; exit 1; }
           adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
           adb install wave28.apk
           adb install dist/*.apk
           adb shell pm list packages > packages
@@ -130,3 +145,10 @@ jobs:
           adb shell dumpsys role > roles
           grep -A4 'android.app.role.SMS' roles | grep -E 'tech[.]finux[.]frozenopus([^a-zA-Z0-9_.]|$)'
           echo "Verified side-by-side install, cold-start lock and SMS role on API 35."
+          unzip -p dist/*.apk lib/x86_64/libsignal_jni.so > libsignal_jni.so
+          adb push libsignal_jni.so runtime/vectors.zip /data/local/tmp/
+          adb shell chmod 444 /data/local/tmp/vectors.zip
+          base=$(adb shell pm path tech.finux.frozenopus | sed -n 's/^package://p' | tr -d '\r')
+          test -n "$base"
+          adb shell "CLASSPATH=/data/local/tmp/vectors.zip:$base LD_LIBRARY_PATH=/data/local/tmp app_process /system/bin org.smssecure.smssecure.crypto.ProtocolVectors" | tee protocol.log
+          grep -F "PASS OTRv3 inside Signal" protocol.log

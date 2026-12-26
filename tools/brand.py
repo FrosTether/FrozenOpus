@@ -156,12 +156,33 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=31")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.7-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=32")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.8-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
        'dependencies {\n    implementation("org.bouncycastle:bcprov-jdk15to18:1.80")\n    implementation(')
+protocol = source.parents[1] / "protocol"
+shutil.copytree(protocol / "src", root / "app/src/main/java", dirs_exist_ok=True)
+shutil.copytree(protocol / "notices", root / "app/src/main/assets/protocol-notices", dirs_exist_ok=True)
+change("settings.gradle.kts", "        mavenLocal()", """        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://build-artifacts.signal.org/libraries/maven/") }
+            }
+            filter { includeGroup("org.signal") }
+        }
+        mavenLocal()""")
+change("app/build.gradle.kts", "    compileOptions {", """    packaging {
+        resources.excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll",
+            "libsignal_jni*.so", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        jniLibs.excludes += "**/libsignal_jni_testing.so"
+    }
+    compileOptions {""")
+change("app/build.gradle.kts", "dependencies {\n    implementation(", """dependencies {
+    implementation("org.signal:libsignal-client:0.110.0")
+    implementation("org.signal:libsignal-android:0.110.0")
+    implementation("org.jitsi:org.otr4j:0.24")
+    implementation(""")
 change("app/src/debug/res/values/strings.xml", ">Messages_debug<", ">FrozenOpus<")
 shutil.copytree(source.parents[1] / "frost-staging/src", root / "app/src/main/java", dirs_exist_ok=True)
 main = "app/src/main/"
@@ -241,7 +262,7 @@ import org.smssecure.smssecure.lock.FrozenGate""")
 anchor = "    private fun handleItemClick(any: Any) {"
 change(thread, anchor, (leet / "thread.kt.inc").read_text() + anchor)
 change(thread, "            any is Message && any.isScheduled ->", """            any is Message && any.isReceivedMessage() &&
-                (WaveRoute.control(any.body) || any.body == WaveRoute.MESSAGE) -> showWave(any)
+                (WaveRoute.control(any.body) || any.body == WaveRoute.MESSAGE || any.body == WaveRoute.OTR) -> showWave(any)
             any is Message && any.isScheduled ->""")
 change(thread, "        setupOptionsMenu()", "        bindWaveComposer()\n        setupOptionsMenu()")
 change(thread, "                binding.messageHolder.root,", "                binding.frozenBar,\n                binding.messageHolder.root,")
