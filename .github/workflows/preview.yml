@@ -1,35 +1,91 @@
-name: Publish FrozenOpus Wave preview
+name: Signed FrozenOpus Leet
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/preview.yml'
   workflow_dispatch:
 permissions:
-  actions: read
-  contents: write
+  contents: read
+
 jobs:
-  publish:
+  assemble:
+    if: github.ref == 'refs/heads/main' && github.repository == 'FrosTether/FrozenOpus'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: bash tools/crypto-jvm.sh
+      - run: python3 tools/brand.py upstream --leet
+      - name: Compile release without access to signing credentials
+        run: cd upstream && bash gradlew --no-daemon assembleFossRelease
+      - name: Package unsigned output and corresponding source
+        run: |
+          set -euo pipefail
+          mkdir unsigned
+          cp upstream/app/build/outputs/apk/foss/release/*-unsigned.apk unsigned/app.apk
+          git -C upstream add -N app/src/main/java app/src/main/kotlin/WaveMms.kt
+          git -C upstream diff --binary > unsigned/frozenopus.patch
+          git archive -o unsigned/FrozenOpus-source.tar.gz HEAD
+          git -C upstream archive -o "$PWD/unsigned/upstream-source.tar.gz" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-leet
+          path: unsigned/
+          retention-days: 2
+
+  sign:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: FrozenOpus-standalone-unverified
-          run-id: 51930430404
-          github-token: ${{ github.token }}
-          path: dist
-      - name: Verify exact tested preview and publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: unsigned-leet
+          path: inputs
+      - name: Check application identity
         run: |
           set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          echo "TOOLS=$tools" >> "$GITHUB_ENV"
+          "$tools/aapt" dump badging inputs/app.apk > badging
+          grep -E "^package: name='tech.finux.frozenopus' versionCode='[0-9]+'" badging
+          ! grep -q '^application-debuggable' badging || exit 1
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging)
+          test "$code" -ge 31
+          echo "APK=FrozenOpus-Leet-$code.apk" >> "$GITHUB_ENV"
+          mkdir dist
+          cp inputs/*.tar.gz inputs/*.patch dist/
+      - name: Sign with dedicated Leet identity
+        env:
+          STORE_B64: ${{ secrets.FROZENOPUS_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.FROZENOPUS_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ks=$(mktemp)
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$STORE_B64" | base64 -d > "$ks"
+          unset STORE_B64
+          "$TOOLS/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out "dist/$APK" inputs/app.apk
+      - name: Verify signature and certificate pin
+        run: |
+          set -euo pipefail
+          "$TOOLS/apksigner" verify --verbose --print-certs "dist/$APK" | tee verification.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556' verification.txt
+          "$TOOLS/zipalign" -c 4 "dist/$APK"
           cd dist
-          sha256sum -c SHA256SUMS
-          echo '46ea4f93880ead155273787ed4490d21493f3e4db55c7525bb5093b06624aeb9  FrozenOpus-Wave-28-foss-debug.apk' | sha256sum -c -
-          apks=( *.apk )
-          test "${#apks[@]}" -eq 1
-          if gh release view v0.2.0-wave-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Preview already exists; never overwrite."
-            exit 0
-          fi
-          gh release create v0.2.0-wave-preview "${apks[0]}" SHA256SUMS FrozenOpus-source.tar.gz upstream-source.tar.gz frozenopus.patch brand.py --repo "$GITHUB_REPOSITORY" --target e6adaecbe976c7f5e80655a01336684c742c79a1 --title "FrozenOpus Wave — Build 28" --notes "Exact debug APK from successful run 51930430404. Separate package tech.finux.frozenopus.wave.debug. Experimental signed wave invites and offline encrypted ICE exchange. SMS role/phone testing and live encrypted chat are pending. The existing APK is unchanged. Future automatic updates require a persistent signing key; do not replace this release with a differently signed APK." --prerelease
+          sha256sum *.apk *.patch *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrozenOpus-Leet-signed
+          path: dist/
+          if-no-files-found: error

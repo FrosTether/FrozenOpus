@@ -37,6 +37,24 @@ public final class WaveVectors {
         require(Arrays.equals(FrostWave.verify(full).hash(), a.self.hash()));
         require(Arrays.equals(FrostAudioModem.fromWav(full).payload, a.self.encode()));
       }
+      require(!WaveRoute.allowPlain(true,false));
+      require(WaveRoute.allowPlain(true,true) && WaveRoute.allowPlain(false,false));
+      for (String label : new String[]{WaveRoute.REQUEST,WaveRoute.REPLY,WaveRoute.MESSAGE}) {
+        require(WaveRoute.incoming(label,true,true,true,1));
+        require(!WaveRoute.incoming(label,false,true,true,1));
+        require(!WaveRoute.incoming(label,true,false,true,1));
+        require(!WaveRoute.incoming(label,true,true,false,1));
+        require(!WaveRoute.incoming(label,true,true,true,2));
+      }
+      require(!WaveRoute.incoming("Hello",true,true,true,1));
+      reject(() -> WaveRoute.requireKind(WaveRoute.REQUEST,true,true));
+      reject(() -> WaveRoute.requireKind(WaveRoute.REPLY,true,false));
+      reject(() -> WaveRoute.requireKind(WaveRoute.MESSAGE,true,false));
+      reject(() -> WaveRoute.requireKind(WaveRoute.REQUEST,false,false));
+      WaveRoute.requireKind(WaveRoute.REPLY,true,true);
+      WaveRoute.requireKind(WaveRoute.REQUEST,true,false);
+      WaveRoute.requireKind(WaveRoute.MESSAGE,false,false);
+      System.out.println("Wave MMS routing and plaintext guard passed");
       long now = 1800000000000L;
       for (int n = 5; n <= 2040; n += 5) {
         ViewTimer msg = new ViewTimer(ViewTimer.pack("hello/❄",n));

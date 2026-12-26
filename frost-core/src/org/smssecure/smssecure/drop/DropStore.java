@@ -70,6 +70,15 @@ final class DropStore implements FrostDrop.Receipt {
 
   private String alias() { return "frozenopus.session." + pin; }
 
+  boolean protectedThread() {
+    // Keep blocking ordinary SMS after expiry until the user explicitly chooses it.
+    File dir = app.getNoBackupFilesDir();
+    for (String name : new String[]{pin,alias(),pin + "-protected"}) {
+      if (new File(dir,name).exists() || new File(dir,name+".bak").exists()) return true;
+    }
+    return false;
+  }
+
   void end() throws Exception {
     FrozenKeystore.forget(alias());
     new AtomicFile(new File(app.getNoBackupFilesDir(), alias())).delete();
@@ -109,6 +118,7 @@ final class DropStore implements FrostDrop.Receipt {
 
   void saveSession(byte[] seed, WaveHandshake wave, boolean outgoing) throws Exception {
     if (wave.expires <= System.currentTimeMillis()) throw new SecurityException();
+    if (!protectedThread()) write(pin + "-protected",new byte[]{1});
     byte[] aad = ByteBuffer.allocate(8).putLong(wave.expires).array();
     byte[] plain = outgoing ? ByteBuffer.allocate(72).put(seed).put(wave.pending()).array()
         : ByteBuffer.allocate(64 + FrostAudio.ADDRESS_LENGTH).put(seed).put(wave.sender.hash())

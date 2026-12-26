@@ -156,8 +156,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=30")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.6-wave-preview")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=31")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.7-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -173,7 +173,7 @@ change(main + "AndroidManifest.xml", "    </application>", """        <activity
     </application>""")
 change(main + "res/xml/provider_paths.xml", "</paths>",
        '    <cache-path name="frozen_waves" path="waves/"/>\n</paths>')
-change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Wave · Secure session</string>
+change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Secure session · Wave</string>
     <string name="frozen_sms">SMS/MMS · Unencrypted</string>
 </resources>""")
 change(main + "res/layout/layout_thread_send_message_holder.xml",
@@ -190,13 +190,9 @@ change(main + "res/menu/menu_thread.xml", '    <item\n        android:id="@+id/d
 thread = main + "kotlin/org/fossify/messages/activities/ThreadActivity.kt"
 change(thread, "binding.threadToolbar.menu.apply {", """binding.threadToolbar.menu.apply {
             findItem(R.id.frozen_wave).isVisible =
-                participants.size == 1 && !firstPhoneNumber.isNullOrBlank() && !isSpecialNumber() && !isRecycleBin""")
+                waveNumber() != null""")
 change(thread, "            R.id.block_number -> blockNumber()", """            R.id.frozen_wave -> {
-                val number = participants.singleOrNull()?.phoneNumbers?.firstOrNull()?.value
-                if (!number.isNullOrBlank() && !isRecycleBin && !isSpecialNumber()) {
-                    startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java)
-                        .putExtra("participant", number))
-                }
+                showWave()
             }
             R.id.block_number -> blockNumber()""")
 
@@ -227,3 +223,48 @@ change(main + "kotlin/org/fossify/messages/activities/MainActivity.kt",
        "                R.id.show_recycle_bin -> launchRecycleBin()",
        """                R.id.frozen_wave -> startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
                 R.id.show_recycle_bin -> launchRecycleBin()""")
+
+# Install the private composer and MMS bridge for one-to-one threads.
+leet = Path(__file__).resolve().parent / "leet"
+shutil.copyfile(leet / "WaveMms.kt", root / main / "kotlin/WaveMms.kt")
+change(main + "AndroidManifest.xml", 'android:allowBackup="true"', 'android:allowBackup="false"')
+layout = main + "res/layout/activity_thread.xml"
+change(layout, 'app:layout_constraintBottom_toTopOf="@id/message_holder"',
+       'app:layout_constraintBottom_toTopOf="@id/frozen_bar"')
+anchor = '        <include\n            android:id="@+id/message_holder"'
+change(layout, anchor, (leet / "composer.xml.inc").read_text() + anchor)
+change(thread, "import android.annotation.SuppressLint", """import android.annotation.SuppressLint
+import org.smssecure.smssecure.crypto.WaveRoute
+import org.smssecure.smssecure.drop.WaveActivity
+import org.smssecure.smssecure.drop.WaveTransport
+import org.smssecure.smssecure.lock.FrozenGate""")
+anchor = "    private fun handleItemClick(any: Any) {"
+change(thread, anchor, (leet / "thread.kt.inc").read_text() + anchor)
+change(thread, "            any is Message && any.isScheduled ->", """            any is Message && any.isReceivedMessage() &&
+                (WaveRoute.control(any.body) || any.body == WaveRoute.MESSAGE) -> showWave(any)
+            any is Message && any.isScheduled ->""")
+change(thread, "        setupOptionsMenu()", "        bindWaveComposer()\n        setupOptionsMenu()")
+change(thread, "                binding.messageHolder.root,", "                binding.frozenBar,\n                binding.messageHolder.root,")
+change(thread, "        isActivityVisible = true", """        isActivityVisible = true
+        binding.root.post { if (!isDestroyed && isActivityVisible) updateWaveComposer() }""")
+change(thread, "        isActivityVisible = false", """        isActivityVisible = false
+        plainOverride = null""")
+change(thread, "            threadItems = latestThreadItems\n            refreshMenuItems()",
+       "            threadItems = latestThreadItems\n            refreshMenuItems()\n            updateWaveComposer()")
+change(thread, "        val archiveAvailable = config.isArchiveAvailable",
+       "        updateWaveComposer()\n        val archiveAvailable = config.isArchiveAvailable")
+change(thread, "    private fun saveDraftMessage() {", """    private fun saveDraftMessage() {
+        if (!allowPlainSend()) return""")
+for signature in ["sendMessage()", "sendNormalMessage(text: String, subscriptionId: Int)",
+                  "sendScheduledMessage(text: String, subscriptionId: Int)"]:
+    line = "    private fun " + signature + " {"
+    change(thread, line, line + "\n        if (!allowPlainSend()) { updateWaveComposer(); return }")
+change(thread, "            threadSendMessage.setOnLongClickListener {",
+       "            threadSendMessage.setOnLongClickListener {\n                if (!allowPlainSend()) return@setOnLongClickListener true")
+# Release package is tech.finux.frozenopus, separate from historic ephemeral .debug builds.
+if "--leet" in sys.argv[2:]:
+    for strings in (root / main / "res").glob("values*/strings.xml"):
+        strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
+                                                       'name="app_launcher_name">FrozenOpus Leet<'))
+    change("app/build.gradle.kts", "isMinifyEnabled = true", "isMinifyEnabled = false")
+    change("app/build.gradle.kts", "isShrinkResources = true", "isShrinkResources = false")
