@@ -41,10 +41,15 @@ public final class FrostDrop implements AutoCloseable {
   }
 
   public byte[] handshake(FrostDrop session, int minutes, WaveHandshake request, long now) throws GeneralSecurityException {
+    return handshake(session,minutes,request,now,new byte[0]);
+  }
+
+  public byte[] handshake(FrostDrop session, int minutes, WaveHandshake request, long now,
+                          byte[] protocol) throws GeneralSecurityException {
     if (closed) throw new IllegalStateException();
     if (request != null) checkPeer(request.sender);
     checkPeer(session.self);
-    return FrostWave.invite(self, seed, 10, 528, 4, WaveHandshake.fields(request, now, session.self, minutes));
+    return FrostWave.invite(self, seed, 10, 528, 4, WaveHandshake.fields(request, now, session.self, minutes, protocol));
   }
 
   public void checkPeer(FrostAudio.Address peer) throws GeneralSecurityException {

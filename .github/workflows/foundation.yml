@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Apply FrozenOpus foundation overlay
         run: python3 tools/brand.py upstream ${{ matrix.overlay }}
       - name: Test wave and hybrid crypto before building
@@ -39,7 +39,7 @@ jobs:
         run: |
           mkdir -p output
           cp upstream/app/build/outputs/apk/foss/debug/*.apk output/
-          git -C upstream add -N app/src/main/java
+          git -C upstream add -N app/src/main/java app/src/main/assets/protocol-notices app/src/main/kotlin/WaveMms.kt
           git -C upstream diff --binary > output/frozenopus.patch
           git archive --format=tar.gz -o output/FrozenOpus-source.tar.gz HEAD
           git -C upstream archive --format=tar.gz -o "$PWD/output/upstream-source.tar.gz" HEAD

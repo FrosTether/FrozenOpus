@@ -13,6 +13,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Compile staged crypto and run vectors
         run: bash tools/crypto-jvm.sh
+      - run: bash tools/protocol-jvm.sh

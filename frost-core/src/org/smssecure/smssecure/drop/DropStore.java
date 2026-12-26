@@ -70,22 +70,52 @@ final class DropStore implements FrostDrop.Receipt {
 
   private String alias() { return "frozenopus.session." + pin; }
 
+  boolean protectedThread() {
+    // Keep blocking ordinary SMS after expiry until the user explicitly chooses it.
+    File dir = app.getNoBackupFilesDir();
+    for (String name : new String[]{pin,alias(),pin + "-protected"}) {
+      if (new File(dir,name).exists() || new File(dir,name+".bak").exists()) return true;
+    }
+    return false;
+  }
+
   void end() throws Exception {
+    SecureChat.forget(pin);
     FrozenKeystore.forget(alias());
     new AtomicFile(new File(app.getNoBackupFilesDir(), alias())).delete();
   }
 
-  static final class Session implements AutoCloseable {
+  private static final int FORMAT = 0x46535232;
+
+  final class Session implements AutoCloseable {
     final long end;
-    final byte[] seed, pending;
+    final byte[] state, pending;
     final FrostAudio.Address remote;
-    Session(long end, byte[] seed, byte[] pending, FrostAudio.Address remote) {
+    Session(long end, byte[] state, byte[] pending, FrostAudio.Address remote) {
       this.end = end;
-      this.seed = seed;
+      this.state = state;
       this.pending = pending;
       this.remote = remote;
     }
-    public void close() { Arrays.fill(seed, (byte)0); }
+    SecureChat chat() throws Exception {
+      if (remote == null) throw new SecurityException();
+      return new SecureChat(state,pin,end);
+    }
+    void commit(SecureChat chat) throws Exception {
+      try {
+        snapshot(chat.snapshot(),end,null,remote);
+      } catch (Exception failed) {
+        SecureChat.forget(pin);
+        throw failed;
+      }
+    }
+    byte[] encrypt(String text, int minutes) throws Exception {
+      SecureChat chat = chat();
+      byte[] envelope = chat.send(text,minutes);
+      commit(chat);
+      return envelope;
+    }
+    public void close() { Arrays.fill(state, (byte)0); }
   }
 
   Session session() throws Exception {
@@ -97,26 +127,40 @@ final class DropStore implements FrostDrop.Receipt {
     byte[] plain = FrozenKeystore.openWith(alias(), Arrays.copyOfRange(data,8,data.length), Arrays.copyOf(data,8));
     try {
       ByteBuffer in = ByteBuffer.wrap(plain);
-      byte[] seed = new byte[32];
-      in.get(seed);
-      if (in.remaining() == 40) return new Session(until, seed, Arrays.copyOfRange(plain,32,72), null);
+      if (in.getInt() != FORMAT) return null; // old sessions must renew
+      int size = in.getInt();
+      if (size <= 0 || size > in.remaining()) throw new SecurityException();
+      byte[] state = new byte[size];
+      in.get(state);
+      if (in.remaining() == 40) return new Session(until,state,Arrays.copyOfRange(plain,in.position(),plain.length),null);
       byte[] identity = new byte[32];
       in.get(identity);
       if (!MessageDigest.isEqual(identity, peer().hash())) throw new SecurityException();
-      return new Session(until, seed, null, FrostAudio.Address.parse(Arrays.copyOfRange(plain,64,plain.length)));
+      return new Session(until,state,null,FrostAudio.Address.parse(Arrays.copyOfRange(plain,in.position(),plain.length)));
     } finally { Arrays.fill(plain,(byte)0); }
   }
 
-  void saveSession(byte[] seed, WaveHandshake wave, boolean outgoing) throws Exception {
-    if (wave.expires <= System.currentTimeMillis()) throw new SecurityException();
-    byte[] aad = ByteBuffer.allocate(8).putLong(wave.expires).array();
-    byte[] plain = outgoing ? ByteBuffer.allocate(72).put(seed).put(wave.pending()).array()
-        : ByteBuffer.allocate(64 + FrostAudio.ADDRESS_LENGTH).put(seed).put(wave.sender.hash())
-            .put(wave.session.encode()).array();
+  void saveSession(byte[] state, WaveHandshake wave, boolean outgoing) throws Exception {
+    if (!protectedThread()) write(pin + "-protected",new byte[]{1});
+    snapshot(state,wave.expires,outgoing ? wave.pending() : null,outgoing ? null : wave.session);
+  }
+
+  private void snapshot(byte[] state, long until, byte[] pending, FrostAudio.Address remote) throws Exception {
+    byte[] plain = null;
     try {
-      byte[] encrypted = FrozenKeystore.sealWith(alias(), plain, aad);
-      save(record(alias()), ByteBuffer.allocate(8 + encrypted.length).put(aad).put(encrypted).array());
-    } finally { Arrays.fill(plain,(byte)0); }
+      if (until <= System.currentTimeMillis()) throw new SecurityException();
+      byte[] aad = ByteBuffer.allocate(8).putLong(until).array();
+      int tail = pending != null ? 40 : 32 + FrostAudio.ADDRESS_LENGTH;
+      ByteBuffer record = ByteBuffer.allocate(8+state.length+tail).putInt(FORMAT).putInt(state.length).put(state);
+      plain = record.array();
+      if (pending != null) record.put(pending);
+      else record.put(peer().hash()).put(remote.encode());
+      byte[] encrypted = FrozenKeystore.sealWith(alias(),plain,aad);
+      save(record(alias()),ByteBuffer.allocate(8+encrypted.length).put(aad).put(encrypted).array());
+    } finally {
+      Arrays.fill(state,(byte)0);
+      if (plain != null) Arrays.fill(plain,(byte)0);
+    }
   }
 
   void verify(FrostAudio.Address expectedOld, FrostAudio.Address approved) throws Exception {

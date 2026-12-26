@@ -21,9 +21,10 @@ import org.smssecure.smssecure.lock.*;
 
 /** Separate from Fossify's SMS draft, recipient and send paths. */
 public final class WaveActivity extends Activity {
-  private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+  static final ExecutorService WORK = Executors.newSingleThreadExecutor();
   private static final int PICK = 41, SMS_ROLE = 42, ORANGE = 0xffff8730;
-  private Button request, timer, end;
+  private Button request, timer, end, otr;
+  private TextView mode;
   private int minutes;
   private long deadline, sessionEnd;
   private FrostAudio.Address remote;
@@ -46,6 +47,10 @@ public final class WaveActivity extends Activity {
   private DropStore store;
   private FrostAudio.Address peer;
   private Uri picked;
+  private String caption;
+  private int sim;
+  private Button retry;
+  private File lastWave;
   private boolean busy, active, loaded;
   private Runnable waiting;
   private SharedPreferences prefs;
@@ -57,6 +62,15 @@ public final class WaveActivity extends Activity {
     who = getIntent().getStringExtra("participant");
     standalone = who == null;
     if (standalone) who = "Offline contact";
+    else {
+      sim = getIntent().getIntExtra("sim",-1);
+      if (state == null && getIntent().getData() != null) {
+        picked = getIntent().getData();
+        caption = getIntent().getStringExtra("caption");
+        if (!"content".equals(picked.getScheme()) || !"mms".equals(picked.getAuthority())
+            || caption == null) { finish(); return; }
+      }
+    }
     if (who.trim().isEmpty()) { finish(); return; }
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     prefs = getSharedPreferences("wave-style", MODE_PRIVATE);
@@ -75,7 +89,13 @@ public final class WaveActivity extends Activity {
     label("Secure session", 25, ORANGE);
     contact = label(who, 16, Color.WHITE);
     request = button("Request secure session", v -> startRequest());
-    label("Send the original 4-second WAV. It carries your signed public address. Import the reply here.", 14, Color.LTGRAY);
+    label(standalone ? "Share the original 4-second WAV, then import the signed reply."
+        : "Send a signed 4-second Wave by MMS. Open the thread to review the reply. Carrier rates apply.", 14, Color.LTGRAY);
+    retry = button("Share original Wave instead", v -> {
+      if (lastWave != null && !FrozenGate.needsUnlock() && sessionEnd > System.currentTimeMillis())
+        share(lastWave,"audio/wav");
+    });
+    retry.setVisibility(View.GONE);
     button("Import wave or encrypted file", v -> {
       if (busy) return;
       if (!loaded) { resumeWork(); return; }
@@ -85,6 +105,8 @@ public final class WaveActivity extends Activity {
       } catch (ActivityNotFoundException e) { note("No file picker available."); }
     });
     status = label("Compare safety codes before messaging.", 15, ORANGE);
+    mode = label("", 15, Color.WHITE);
+    otr = button("Add OTRv3", v -> confirmOtr(null));
     end = button("End session", v -> endSession());
     result = label("", 19, Color.WHITE);
     result.setSaveEnabled(false);
@@ -100,9 +122,9 @@ public final class WaveActivity extends Activity {
     body.addView(draft);
     minutes = prefs.getInt("view-minutes", ViewTimer.DEFAULT);
     timer = button(timerText(), v -> chooseTime());
-    send = button("Share encrypted .ice", v -> encrypt());
+    send = button(standalone ? "Share encrypted .ice" : "Send encrypted MMS", v -> encrypt());
     showState(null,null,0);
-    label("Opens once. Leaving clears the message early. Session keys expire 24 hours after the request. SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
+    label("Opens once. Leaving clears the message early. Session keys expire 24 hours after the request. Ordinary SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
     label("Your public address", 18, ORANGE);
     mine = label("Unlocking…", 15, Color.WHITE);
     button(standalone ? "Close" : "Back to SMS/MMS", v -> finish());
@@ -154,18 +176,29 @@ public final class WaveActivity extends Activity {
     } else issue();
   }
 
+  private void deliverWave(File file, String kind) {
+    if (standalone) { share(file,"audio/wav"); return; }
+    lastWave = file;
+    retry.setVisibility(View.VISIBLE);
+    work(() -> {
+      WaveTransport.queue(this,who,sim,kind,java.nio.file.Files.readAllBytes(file.toPath()));
+      return () -> note("Wave submitted to MMS. Check delivery in the thread.");
+    });
+  }
+
   private void issue() {
     work(() -> {
       byte[] seed = FrostedPqIdentity.newSeed();
       try (FrostDrop me = store.unlock(); FrostDrop temp = new FrostDrop(seed)) {
         long now = System.currentTimeMillis();
-        byte[] bytes = me.handshake(temp, 1440, null, now);
+        SignalChannel signal = SignalChannel.create();
+        byte[] bytes = me.handshake(temp,1440,null,now,signal.offer());
         WaveHandshake wave = WaveHandshake.parse(bytes, now);
         File file = cache("FrozenWave.wav",bytes);
         FrostAudio.Address old = store.peer();
         store.end();
-        store.saveSession(seed,wave,true);
-        return () -> { showState(old,null,wave.expires); share(file,"audio/wav"); };
+        store.saveSession(signal.save(),wave,true);
+        return () -> { showState(old,null,wave.expires); deliverWave(file,WaveRoute.REQUEST); };
       } finally { Arrays.fill(seed,(byte)0); }
     });
   }
@@ -187,17 +220,62 @@ public final class WaveActivity extends Activity {
     work(() -> {
       try (DropStore.Session session = store.session()) {
         if (session == null || !DropStore.same(target,session.remote)) throw new SecurityException();
-        byte[] packet;
-        try (FrostDrop temp = new FrostDrop(session.seed)) {
-          packet = temp.seal(target,ViewTimer.pack(text,lifetime),System.currentTimeMillis());
+        byte[] envelope = session.encrypt(text,lifetime);
+        if (!standalone) {
+          if (session.end <= System.currentTimeMillis()) throw new SecurityException();
+          WaveTransport.queue(this,who,sim,WaveRoute.MESSAGE,envelope);
+          return () -> {
+            if (draft.getText().toString().equals(text)) draft.setText("");
+            note("Encrypted MMS submitted");
+          };
         }
-        File file = cache("Frozen.ice", Ice.encode(Ice.MESSAGE, packet, false));
+        File file = cache("Frozen.ice", envelope);
         return () -> {
           if (share(file, "application/octet-stream") && draft.getText().toString().equals(text))
             draft.setText("");
         };
       }
     });
+  }
+
+  private void confirmOtr(Ice input) {
+    FrostAudio.Address target = remote;
+    if (busy || target == null || !loaded) return;
+    new AlertDialog.Builder(this)
+        .setTitle(input == null ? "Add OTRv3 inside Signal?" : "Continue OTRv3 setup?")
+        .setMessage("Finish reading any older messages first. OTR takes five setup files in order. "
+            + (standalone ? "Share each reply and import the next file. " :
+                "Each step may send one MMS. Carrier charges may apply. Tap the next OTR setup message. ")
+            + "If setup fails or the app restarts, renew the Wave to message again.")
+        .setNegativeButton("Cancel",null)
+        .setPositiveButton(standalone ? "Continue" : "Continue via MMS",(d,w) -> work(() -> {
+          try (DropStore.Session s = store.session()) {
+            if (s == null || !DropStore.same(target,s.remote)) throw new SecurityException();
+            SecureChat chat = s.chat();
+            byte[] packet = input == null ? chat.beginOtr() : chat.continueOtr(input);
+            s.commit(chat);
+            String label = chat.status();
+            File file = null;
+            if (packet != null) {
+              if (standalone) file = cache("Frozen.ice",packet);
+              else {
+                if (s.end <= System.currentTimeMillis()) throw new SecurityException();
+                WaveTransport.queue(this,who,sim,WaveRoute.OTR,packet);
+              }
+            }
+            File reply = file;
+            return () -> {
+              setMode(label,true);
+              if (reply != null) share(reply,"application/octet-stream");
+              else note(packet == null ? "OTR connected" : "OTR step submitted to MMS");
+            };
+          }
+        })).show();
+  }
+
+  private void setMode(String label, boolean required) {
+    mode.setText(label);
+    otr.setVisibility(remote != null && !required ? View.VISIBLE : View.GONE);
   }
 
   private File cache(String name, byte[] bytes) throws IOException {
@@ -266,7 +344,7 @@ public final class WaveActivity extends Activity {
     }
   }
 
-  private Runnable receive(Uri uri) throws Exception {
+  private Runnable receive(Uri uri, String expected) throws Exception {
     byte[] file;
     try (InputStream in = getContentResolver().openInputStream(uri);
          ByteArrayOutputStream buf = new ByteArrayOutputStream()) {
@@ -283,15 +361,25 @@ public final class WaveActivity extends Activity {
       long now = System.currentTimeMillis();
       if (file.length > 0 && file[0] == 'R') {
         WaveHandshake wave = WaveHandshake.parse(file,now);
+        WaveRoute.requireKind(expected,true,wave.reply);
+        if (wave.protocol().length == 0) throw new SecurityException();
         me.checkPeer(wave.sender);
         wave.validate(session == null ? null : session.pending,now);
         return () -> confirm(old,wave);
       }
       Ice ice = Ice.parse(file,false);
-      if (ice.kind != Ice.MESSAGE || session == null || remote == null ||
+      if (session == null || remote == null ||
           !DropStore.same(remote,session.remote) || !DropStore.same(old,peer)) throw new SecurityException();
-      try (FrostDrop temp = new FrostDrop(session.seed)) {
-        ViewTimer message = new ViewTimer(temp.open(session.remote,ice.payload,now,store));
+      if (ice.kind == Ice.CONTROL) {
+        if (expected != null && !WaveRoute.OTR.equals(expected)) throw new SecurityException();
+        return () -> confirmOtr(ice);
+      }
+      WaveRoute.requireKind(expected,false,false);
+      if (ice.kind != Ice.MESSAGE) throw new SecurityException();
+      {
+        SecureChat chat = session.chat();
+        ViewTimer message = chat.receive(ice);
+        session.commit(chat);
         return () -> {
           clearMessage();
           result.setText(message.text);
@@ -308,6 +396,8 @@ public final class WaveActivity extends Activity {
 
   private void confirm(FrostAudio.Address old, WaveHandshake wave) {
     boolean changed = old != null && !DropStore.same(old,wave.sender);
+    // An exact response to our pending request from an already pinned identity.
+    if (wave.reply && old != null && !changed) { accept(old,wave); return; }
     AlertDialog dialog = new AlertDialog.Builder(this)
         .setTitle(changed ? "Identity changed" : wave.reply ? "Verify reply" : "Secure session request")
         .setMessage(who + "\n" + wave.sender.fotrId() + "\n" + FrostDrop.safety(wave.sender)
@@ -315,34 +405,41 @@ public final class WaveActivity extends Activity {
             + (changed ? " This replaces the saved identity." : "")
             + (!wave.reply && sessionEnd != 0 ? " Accepting deletes the previous session keys." : ""))
         .setNegativeButton("Decline",null)
-        .setPositiveButton(wave.reply ? "Codes match · connect" : "Accept & reply", (d,w) -> work(() -> {
+        .setPositiveButton(wave.reply ? "Codes match · connect" : (standalone ? "Accept & reply" : "Accept & send MMS"), (d,w) -> accept(old,wave)).create();
+    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.show();
+  }
+
+  private void accept(FrostAudio.Address old, WaveHandshake wave) {
+    work(() -> {
           try (DropStore.Session current = store.session(); FrostDrop me = store.unlock()) {
             byte[] pending = current == null ? null : current.pending;
             long now = System.currentTimeMillis();
             wave.validate(pending,now);
             if (!DropStore.same(old,store.peer())) throw new SecurityException();
-            byte[] seed = wave.reply ? current.seed : FrostedPqIdentity.newSeed();
+            SignalChannel signal = wave.reply ? SignalChannel.restore(current.state) : SignalChannel.create();
+            if (wave.reply) signal.finish(wave.protocol());
+            byte[] seed = FrostedPqIdentity.newSeed();
             try (FrostDrop temp = new FrostDrop(seed)) {
-              File reply = wave.reply ? null : cache("FrozenWave.wav",me.handshake(temp,1440,wave,now));
+              File reply = wave.reply ? null : cache("FrozenWave.wav",me.handshake(temp,1440,wave,now,signal.accept(wave.protocol())));
               wave.consume(pending,System.currentTimeMillis(),store);
               if (!wave.reply) store.end();
               store.verify(old,wave.sender);
-              store.saveSession(seed,wave,false);
+              store.saveSession(signal.save(),wave,false);
               return () -> {
                 showState(wave.sender,wave.session,wave.expires);
-                if (reply != null) share(reply,"audio/wav");
+                if (reply != null) deliverWave(reply,WaveRoute.REPLY);
               };
             } finally { Arrays.fill(seed,(byte)0); }
           }
-        })).create();
-    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-    dialog.show();
+    });
   }
 
   private final Runnable expiry = () -> {
     if (sessionEnd != 0 && System.currentTimeMillis() >= sessionEnd) {
       sessionEnd = 0;
       remote = null;
+      setMode("",false);
       draft.setText("");
       for (View v : new View[]{draft,timer,send,end}) v.setVisibility(View.GONE);
       request.setText("Request secure session");
@@ -354,12 +451,15 @@ public final class WaveActivity extends Activity {
   private void showState(FrostAudio.Address identity, FrostAudio.Address key, long until) {
     clearMessage();
     draft.setText("");
+    lastWave = null;
+    retry.setVisibility(View.GONE);
     peer = identity;
     remote = key;
+    setMode(key == null ? "" : "Signal ratchet",false);
     sessionEnd = until;
     contact.setText(who + (identity == null ? "" : "\n" + identity.fotrId()));
-    status.setText(key != null ? "Verified · Encrypted files" : until != 0 ? "Waiting for a signed reply" : "No active session");
-    request.setText(until == 0 ? "Request secure session" : "Renew with a new Wave");
+    status.setText(key != null ? (standalone ? "Verified · Encrypted files" : "Verified · Auto-encryption on") : until != 0 ? "Waiting for a signed reply" : "No active session");
+    request.setText(until == 0 ? (standalone ? "Request secure session" : "Send Wave request via MMS") : "Renew with a new Wave");
     end.setVisibility(until == 0 ? View.GONE : View.VISIBLE);
     for (View v : new View[]{draft,timer,send}) v.setVisibility(key == null ? View.GONE : View.VISIBLE);
     body.removeCallbacks(expiry);
@@ -392,14 +492,25 @@ public final class WaveActivity extends Activity {
           try (DropStore.Session current = store.session()) {
             FrostAudio.Address key = current == null ? null : current.remote;
             long until = current == null ? 0 : current.end;
-            return () -> { mine.setText(code); showState(saved,key,until); loaded = true; resumeWork(); };
+            SecureChat chat = key == null ? null : current.chat();
+            String label = chat == null ? "" : chat.status();
+            boolean required = chat != null && chat.requiresOtr();
+            return () -> {
+              mine.setText(code);
+              showState(saved,key,until);
+              setMode(label,required);
+              loaded = true;
+              resumeWork();
+            };
           }
         }
       });
     } else if (picked != null) {
       Uri uri = picked;
       picked = null;
-      work(() -> receive(uri));
+      String expected = caption;
+      caption = null;
+      work(() -> receive(uri,expected));
     }
   }
 
@@ -421,6 +532,8 @@ public final class WaveActivity extends Activity {
           startActivity(new Intent(this, FrozenGateActivity.class));
           note("Unlock and repeat the action.");
         };
+      } catch (LinkageError e) {
+        callback = () -> note("Protocol library unavailable. Private send blocked.");
       } catch (Exception e) {
         callback = () -> note(loaded ? "Cannot open or share. Check the file, verified contact, expiry and previous opens."
             : "Could not unlock local keys. Close this screen and try again.");

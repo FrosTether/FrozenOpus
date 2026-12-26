@@ -1,0 +1,232 @@
+name: Signed FrozenOpus Leet
+# Pull requests build the same APK and test it with a throwaway key. Only main can sign.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preview.yml']
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    if: github.repository == 'FrosTether/FrozenOpus' && (github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[leet-33]'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: bash tools/crypto-jvm.sh
+      - run: bash tools/protocol-jvm.sh
+      - run: python3 tools/brand.py upstream --leet
+      - run: python3 tools/check-leet.py upstream
+      - name: Compile release without access to signing credentials
+        run: cd upstream && bash gradlew --no-daemon assembleFossRelease
+      - name: Package unsigned output and corresponding source
+        run: |
+          set -euo pipefail
+          mkdir unsigned
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/d8" --min-api 26 --output unsigned/vectors.zip build/test/org/smssecure/smssecure/crypto/ProtocolVectors*.class
+          cp upstream/app/build/outputs/apk/foss/release/*-unsigned.apk unsigned/app.apk
+          git -C upstream add -N app/src/main/java app/src/main/assets/protocol-notices app/src/main/kotlin/WaveMms.kt
+          git -C upstream diff --binary > unsigned/frozenopus.patch
+          git archive -o unsigned/FrozenOpus-source.tar.gz HEAD
+          git -C upstream archive -o "$PWD/unsigned/upstream-source.tar.gz" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-leet
+          path: unsigned/
+          retention-days: 2
+
+  sign:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-leet
+          path: inputs
+      - name: Check application identity
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          echo "TOOLS=$tools" >> "$GITHUB_ENV"
+          "$tools/aapt" dump badging inputs/app.apk > badging
+          grep -E "^package: name='tech.finux.frozenopus' versionCode='[0-9]+'" badging
+          ! grep -q '^application-debuggable' badging || exit 1
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging)
+          test "$code" -ge 33
+          echo "APK=FrozenOpus-Leet-$code.apk" >> "$GITHUB_ENV"
+          mkdir dist
+          cp inputs/*.tar.gz inputs/*.patch dist/
+          unzip -Z1 inputs/app.apk > entries
+          for abi in arm64-v8a armeabi-v7a x86_64; do grep -Fx "lib/$abi/libsignal_jni.so" entries; done
+          python3 tools/apk-size.py inputs/app.apk 60000000 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Sign a pull request build with a throwaway key
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storetype PKCS12 -alias test -keyalg RSA \
+            -keysize 2048 -validity 2 -storepass throwaway -dname "CN=FrozenOpus emulator test"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass pass:throwaway \
+            --v4-signing-enabled false --out "dist/$APK" inputs/app.apk
+          cd dist
+          sha256sum *.apk *.patch *.tar.gz > SHA256SUMS
+      - name: Sign with dedicated Leet identity
+        if: github.event_name != 'pull_request'
+        env:
+          STORE_B64: ${{ secrets.FROZENOPUS_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.FROZENOPUS_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ks=$(mktemp)
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$STORE_B64" | base64 -d > "$ks"
+          unset STORE_B64
+          "$TOOLS/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out "dist/$APK" inputs/app.apk
+      - name: Verify signature and certificate pin
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          "$TOOLS/apksigner" verify --verbose --print-certs "dist/$APK" | tee verification.txt
+          grep -Fx 'Number of signers: 1' verification.txt
+          actual=$(sed -nE 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: ([0-9A-Fa-f]{64})$/\2/p' verification.txt | sort -u)
+          test "$actual" = "d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556"
+          "$TOOLS/zipalign" -c 4 "dist/$APK"
+          cd dist
+          sha256sum *.apk *.patch *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'FrozenOpus-throwaway-signed' || 'FrozenOpus-Leet-signed' }}
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'FrozenOpus-throwaway-signed' || 'FrozenOpus-Leet-signed' }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-leet
+          path: runtime
+      - name: Install alongside Wave 28 on an isolated Android 15 emulator
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          (cd dist && sha256sum -c SHA256SUMS)
+          curl -fsSL --retry 3 https://github.com/FrosTether/FrozenOpus/releases/download/v0.2.0-wave-preview/FrozenOpus-Wave-28-foss-debug.apk -o wave28.apk
+          echo '46ea4f93880ead155273787ed4490d21493f3e4db55c7525bb5093b06624aeb9  wave28.apk' | sha256sum -c -
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >sdk.log
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n leet --path "$ANDROID_AVD_HOME/leet.avd" -k 'system-images;android-35;google_apis;x86_64' --force
+          test -f "$ANDROID_AVD_HOME/leet.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/leet.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/leet.ini"
+          emulator -list-avds | grep -Fx leet
+          emulator -avd leet -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 -partition-size 6144 > emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done' || { tail -60 emulator.log; exit 1; }
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb install wave28.apk
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A throwaway key cannot update the published app, so reinstall the same build over itself.
+            python3 tools/android-update-test.py dist/*.apk dist/*.apk
+          else
+            curl -fsSL --retry 3 https://github.com/FrosTether/FrozenOpus/releases/download/v1.10.8-leet/FrozenOpus-Leet-32.apk -o leet32.apk
+            echo '4002a029e40c56a04bd71cbd4d60a2931848f7bb0c3fe0a64f9b78aac2673b39  leet32.apk' | sha256sum -c -
+            python3 tools/android-update-test.py leet32.apk dist/*.apk
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+          adb shell am force-stop tech.finux.frozenopus
+          adb shell locksettings clear --old 1234
+          adb shell pm list packages > packages
+          grep -Fx 'package:tech.finux.frozenopus.wave.debug' packages
+          grep -Fx 'package:tech.finux.frozenopus' packages
+          adb shell monkey -p tech.finux.frozenopus -c android.intent.category.LAUNCHER 1
+          sleep 6
+          adb shell dumpsys activity activities > activities
+          grep -E '(mResumedActivity|topResumedActivity).*FrozenGateActivity' activities || { adb logcat -b crash -d; exit 1; }
+          adb shell cmd role add-role-holder --user 0 android.app.role.SMS tech.finux.frozenopus
+          adb shell dumpsys role > roles
+          grep -A4 'android.app.role.SMS' roles | grep -E 'tech[.]finux[.]frozenopus([^a-zA-Z0-9_.]|$)'
+          echo "Verified side-by-side install, cold-start lock and SMS role on API 35."
+          unzip -p dist/*.apk lib/x86_64/libsignal_jni.so > libsignal_jni.so
+          adb push libsignal_jni.so runtime/vectors.zip /data/local/tmp/
+          adb shell chmod 444 /data/local/tmp/vectors.zip
+          base=$(adb shell pm path tech.finux.frozenopus | sed -n 's/^package://p' | tr -d '\r')
+          test -n "$base"
+          adb shell "CLASSPATH=/data/local/tmp/vectors.zip:$base LD_LIBRARY_PATH=/data/local/tmp app_process /system/bin org.smssecure.smssecure.crypto.ProtocolVectors" | tee protocol.log
+          grep -F "PASS OTRv3 inside Signal" protocol.log
+
+  publish33:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[leet-33]')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrozenOpus-Leet-signed
+          path: dist
+      - name: Publish verified preview for Obtainium
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test -s FrozenOpus-Leet-33.apk
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          cat > notes.md <<'NOTES'
+          **Build 33 is much smaller.** Build 32 was a 546 MB download because it carried debugging data nobody needs. Build 33 updates it in place and keeps your identity.
+
+          Install Leet alongside Wave 28. Keep the old app and keys. Leet creates a new local identity. A public Wave cannot restore a private key.
+
+          **Obtainium** — add https://github.com/FrosTether/FrozenOpus with prereleases enabled and APK filter `^FrozenOpus-Leet-[0-9]+[.]apk$`. Package `tech.finux.frozenopus`, version code 33.
+
+          **Use matching versions on both phones**
+
+          1. Unlock and choose Leet as default SMS handler for MMS. Open a one-person conversation and tap **Secure session · Wave**. Exchange the signed 4-second request and reply. Compare all eight safety-code groups over a trusted channel before accepting.
+          2. Once verified, **Encrypt & send** uses libsignal with per-message ratcheting. Tap received captions to read. Default display time is 15 minutes. Leaving clears it early. Ordinary SMS/MMS remains unencrypted.
+          3. Optional **Add OTRv3** runs inside the Signal session. Read outstanding messages first. Open five setup files in order. A process restart or interrupted OTR setup requires a new Wave. Each step may cost an MMS.
+          4. If your carrier strips or transcodes attachments, use the offline screen on both phones and exchange original WAV and ICE files.
+
+          Experimental, unaudited preview. Carrier delivery on physical phones remains untested. Metadata stays visible. Uses a custom transport independent of the Signal service. No interoperability with bare OTR clients or guarantee of deniability. Wave sessions expire after 24 hours.
+
+          Certificate SHA-256 `d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556`
+
+          [libsignal source](https://github.com/signalapp/libsignal/tree/v0.110.0) · [otr4j source](https://repo.maven.apache.org/maven2/org/jitsi/org.otr4j/0.24/org.otr4j-0.24-sources.jar)
+          NOTES
+          echo "Build and tests https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" >> notes.md
+          gh release create v1.10.9-leet FrozenOpus-Leet-33.apk *.tar.gz frozenopus.patch SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "FrozenOpus Leet — Build 33" --notes-file notes.md

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Emulator check: a fresh install opens and unlocks, and an update keeps the Wave identity.
 
-usage: android-update-test.py <apk> <same app and key, higher versionCode>
+usage: android-update-test.py <installed apk> <update signed by the same key>
 """
 import re
 import subprocess
@@ -93,7 +93,7 @@ def main(first_apk, next_apk):
     print(f"Version {old_code} unlocked with identity:\n{before}")
     adb("install", "-r", next_apk)
     new_code, still_installed = package_info()
-    if new_code != old_code + 1 or still_installed != installed:
+    if new_code < old_code or still_installed != installed:
         fail("The update did not install in place")
     after = identity()
     if after != before:
@@ -101,7 +101,12 @@ def main(first_apk, next_apk):
     crashes = adb("logcat", "-d", "-b", "crash", check=False)
     if PACKAGE in crashes:
         fail("The app crashed")
-    print(f"Updated in place to {new_code}; the identity is unchanged.")
+    print(f"Updated in place from {old_code} to {new_code}; the identity is unchanged.")
+    print("Installed size in MB (app files, then data):")
+    adb("root")
+    adb("wait-for-device")
+    folder = adb("shell", "pm", "path", PACKAGE).split("package:")[1].strip().rsplit("/", 1)[0]
+    print(adb("shell", "du", "-sm", folder, f"/data/data/{PACKAGE}"))
 
 
 main(*sys.argv[1:])

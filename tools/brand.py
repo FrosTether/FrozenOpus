@@ -156,12 +156,35 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=31")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.7")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=33")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.9-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
        'dependencies {\n    implementation("org.bouncycastle:bcprov-jdk15to18:1.80")\n    implementation(')
+protocol = source.parents[1] / "protocol"
+shutil.copytree(protocol / "src", root / "app/src/main/java", dirs_exist_ok=True)
+shutil.copytree(protocol / "notices", root / "app/src/main/assets/protocol-notices", dirs_exist_ok=True)
+change("settings.gradle.kts", "        mavenLocal()", """        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://build-artifacts.signal.org/libraries/maven/") }
+            }
+            filter { includeGroup("org.signal") }
+        }
+        mavenLocal()""")
+change("app/build.gradle.kts", "    compileOptions {", """    packaging {
+        resources.excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll",
+            "libsignal_jni*.so", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        jniLibs.excludes += "**/libsignal_jni_testing.so"
+    }
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true""")
+change("app/build.gradle.kts", "dependencies {\n    implementation(", """dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("org.signal:libsignal-client:0.110.0")
+    implementation("org.signal:libsignal-android:0.110.0")
+    implementation("org.jitsi:org.otr4j:0.24")
+    implementation(""")
 change("app/src/debug/res/values/strings.xml", ">Messages_debug<", ">FrozenOpus<")
 shutil.copytree(source.parents[1] / "frost-staging/src", root / "app/src/main/java", dirs_exist_ok=True)
 main = "app/src/main/"
@@ -173,7 +196,7 @@ change(main + "AndroidManifest.xml", "    </application>", """        <activity
     </application>""")
 change(main + "res/xml/provider_paths.xml", "</paths>",
        '    <cache-path name="frozen_waves" path="waves/"/>\n</paths>')
-change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Wave · Secure session</string>
+change(main + "res/values/strings.xml", "</resources>", """    <string name="frozen_wave">Secure session · Wave</string>
     <string name="frozen_sms">SMS/MMS · Unencrypted</string>
 </resources>""")
 change(main + "res/layout/layout_thread_send_message_holder.xml",
@@ -190,13 +213,9 @@ change(main + "res/menu/menu_thread.xml", '    <item\n        android:id="@+id/d
 thread = main + "kotlin/org/fossify/messages/activities/ThreadActivity.kt"
 change(thread, "binding.threadToolbar.menu.apply {", """binding.threadToolbar.menu.apply {
             findItem(R.id.frozen_wave).isVisible =
-                participants.size == 1 && !firstPhoneNumber.isNullOrBlank() && !isSpecialNumber() && !isRecycleBin""")
+                waveNumber() != null""")
 change(thread, "            R.id.block_number -> blockNumber()", """            R.id.frozen_wave -> {
-                val number = participants.singleOrNull()?.phoneNumbers?.firstOrNull()?.value
-                if (!number.isNullOrBlank() && !isRecycleBin && !isSpecialNumber()) {
-                    startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java)
-                        .putExtra("participant", number))
-                }
+                showWave()
             }
             R.id.block_number -> blockNumber()""")
 
@@ -227,3 +246,96 @@ change(main + "kotlin/org/fossify/messages/activities/MainActivity.kt",
        "                R.id.show_recycle_bin -> launchRecycleBin()",
        """                R.id.frozen_wave -> startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
                 R.id.show_recycle_bin -> launchRecycleBin()""")
+
+# Install the private composer and MMS bridge for one-to-one threads.
+leet = Path(__file__).resolve().parent / "leet"
+shutil.copyfile(leet / "WaveMms.kt", root / main / "kotlin/WaveMms.kt")
+change(main + "AndroidManifest.xml", 'android:allowBackup="true"', 'android:allowBackup="false"')
+layout = main + "res/layout/activity_thread.xml"
+change(layout, 'app:layout_constraintBottom_toTopOf="@id/message_holder"',
+       'app:layout_constraintBottom_toTopOf="@id/frozen_bar"')
+anchor = '        <include\n            android:id="@+id/message_holder"'
+change(layout, anchor, (leet / "composer.xml.inc").read_text() + anchor)
+change(thread, "import android.annotation.SuppressLint", """import android.annotation.SuppressLint
+import org.smssecure.smssecure.crypto.WaveRoute
+import org.smssecure.smssecure.drop.WaveActivity
+import org.smssecure.smssecure.drop.WaveTransport
+import org.smssecure.smssecure.lock.FrozenGate""")
+anchor = "    private fun handleItemClick(any: Any) {"
+change(thread, anchor, (leet / "thread.kt.inc").read_text() + anchor)
+change(thread, "            any is Message && any.isScheduled ->", """            any is Message && any.isReceivedMessage() &&
+                (WaveRoute.control(any.body) || any.body == WaveRoute.MESSAGE || any.body == WaveRoute.OTR) -> showWave(any)
+            any is Message && any.isScheduled ->""")
+change(thread, "        setupOptionsMenu()", "        bindWaveComposer()\n        setupOptionsMenu()")
+change(thread, "                binding.messageHolder.root,", "                binding.frozenBar,\n                binding.messageHolder.root,")
+change(thread, "        isActivityVisible = true", """        isActivityVisible = true
+        binding.root.post { if (!isDestroyed && isActivityVisible) updateWaveComposer() }""")
+change(thread, "        isActivityVisible = false", """        isActivityVisible = false
+        plainOverride = null""")
+change(thread, "        val archiveAvailable = config.isArchiveAvailable",
+       "        updateWaveComposer()\n        val archiveAvailable = config.isArchiveAvailable")
+change(thread, "    private fun saveDraftMessage() {", """    private fun saveDraftMessage() {
+        if (!allowPlainSend()) return""")
+for signature in ["sendMessage()", "sendNormalMessage(text: String, subscriptionId: Int)",
+                  "sendScheduledMessage(text: String, subscriptionId: Int)"]:
+    line = "    private fun " + signature + " {"
+    change(thread, line, line + "\n        if (!allowPlainSend()) { updateWaveComposer(); return }")
+change(thread, "            threadSendMessage.setOnLongClickListener {",
+       "            threadSendMessage.setOnLongClickListener {\n                if (!allowPlainSend()) return@setOnLongClickListener true")
+# Release package is tech.finux.frozenopus, separate from historic ephemeral .debug builds.
+if "--leet" in sys.argv[2:]:
+    for strings in (root / main / "res").glob("values*/strings.xml"):
+        strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
+                                                       'name="app_launcher_name">FrozenOpus Leet<'))
+    # libsignal ships about 110 MB of debug symbols per ABI. Gradle strips them only when it
+    # is told which installed NDK to use. x86_64 stays so the emulator tests the released file.
+    change("app/build.gradle.kts", "    defaultConfig {", """    ndkVersion = File(System.getenv("ANDROID_NDK_HOME")
+        ?: error("Set ANDROID_NDK_HOME so libsignal can be stripped")).name
+    defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }""")
+    rules = root / "app/proguard-rules.pro"
+    rules.write_text(rules.read_text() + (leet / "keep.pro").read_text())
+
+# Decline implicit background sends to protected peers. A plaintext exception is
+# valid only in the interactive thread that the user explicitly switched to SMS.
+messaging = main + "kotlin/org/fossify/messages/messaging/Messaging.kt"
+change(messaging, "    messageId: Long? = null\n) {\n    val settings = getSendMessageSettings()",
+       """    messageId: Long? = null,
+    plainRecipient: String? = null
+) {
+    if (addresses.size == 1) {
+        val peer = org.smssecure.smssecure.drop.WaveTransport.number(this, addresses.single())
+        if (peer.isNotEmpty() && peer != plainRecipient &&
+            org.smssecure.smssecure.drop.WaveTransport.protectedThread(this, peer)) {
+            toast(msg = "SMS blocked. Open the secure conversation.", length = LENGTH_LONG)
+            return
+        }
+    }
+    val settings = getSendMessageSettings()""")
+change(thread, "sendMessageCompat(text, addresses, subscriptionId, attachments, messageToResend)",
+       "sendMessageCompat(text, addresses, subscriptionId, attachments, messageToResend, plainOverride)")
+change(thread, "    private fun launchScheduleSendDialog(originalDateTime: DateTime? = null) {",
+       """    private fun launchScheduleSendDialog(originalDateTime: DateTime? = null) {
+        val peer = waveNumber()
+        if (peer != null && WaveTransport.protectedThread(this, peer)) {
+            Toast.makeText(this, "Scheduled SMS is off for secure contacts.", Toast.LENGTH_LONG).show()
+            return
+        }""")
+change(main + "kotlin/org/fossify/messages/receivers/ScheduledMessageReceiver.kt",
+       "        val attachments = message.attachment?.attachments ?: emptyList()",
+       """        if (addresses.size == 1) {
+            val peer = org.smssecure.smssecure.drop.WaveTransport.number(context, addresses.single())
+            if (peer.isNotEmpty() && org.smssecure.smssecure.drop.WaveTransport.protectedThread(context, peer)) {
+                Handler(Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, "Scheduled SMS blocked for a secure contact.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+        }
+        val attachments = message.attachment?.attachments ?: emptyList()""")
+
+change(thread, "        participants.add(contact)\n        showSelectedContacts()",
+       "        participants.add(contact)\n        updateWaveComposer()\n        showSelectedContacts()")
+change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
+       "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")
