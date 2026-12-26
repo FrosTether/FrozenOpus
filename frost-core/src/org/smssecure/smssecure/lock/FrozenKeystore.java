@@ -47,16 +47,16 @@ public final class FrozenKeystore {
     return cipher.doFinal(sealed, 12, sealed.length - 12);
   }
 
-  private static SecretKey key() throws GeneralSecurityException {
+  private static synchronized SecretKey key() throws GeneralSecurityException {
     KeyStore store = KeyStore.getInstance("AndroidKeyStore");
     try {
       store.load(null);
-    } catch (Exception e) {
-      throw new GeneralSecurityException(e);
-    }
-    if (!store.containsAlias(ALIAS)) {
-      create();
-      store.load(null);
+      if (!store.containsAlias(ALIAS)) {
+        create();
+        store.load(null);
+      }
+    } catch (java.io.IOException e) {
+      throw new GeneralSecurityException("Could not load Android Keystore", e);
     }
     return (SecretKey) store.getKey(ALIAS, null);
   }
