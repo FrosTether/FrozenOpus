@@ -156,8 +156,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=30")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.6-wave-preview")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=31")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.7")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
