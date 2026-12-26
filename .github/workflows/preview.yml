@@ -25,6 +25,7 @@ jobs:
           java-version: '17'
       - run: bash tools/crypto-jvm.sh
       - run: python3 tools/brand.py upstream --leet
+      - run: python3 tools/check-leet.py upstream
       - name: Compile release without access to signing credentials
         run: cd upstream && bash gradlew --no-daemon assembleFossRelease
       - name: Package unsigned output and corresponding source
@@ -89,3 +90,41 @@ jobs:
           name: FrozenOpus-Leet-signed
           path: dist/
           if-no-files-found: error
+
+  smoke:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrozenOpus-Leet-signed
+          path: dist
+      - name: Install alongside Wave 28 on an isolated Android 15 emulator
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          (cd dist && sha256sum -c SHA256SUMS)
+          curl -fsSL --retry 3 https://github.com/FrosTether/FrozenOpus/releases/download/v0.2.0-wave-preview/FrozenOpus-Wave-28-foss-debug.apk -o wave28.apk
+          echo '46ea4f93880ead155273787ed4490d21493f3e4db55c7525bb5093b06624aeb9  wave28.apk' | sha256sum -c -
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >sdk.log
+          echo no | avdmanager create avd -n leet -k 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd leet -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 > emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done' || { tail -60 emulator.log; exit 1; }
+          adb shell input keyevent 82
+          adb install wave28.apk
+          adb install dist/*.apk
+          adb shell pm list packages > packages
+          grep -Fx 'package:tech.finux.frozenopus.wave.debug' packages
+          grep -Fx 'package:tech.finux.frozenopus' packages
+          adb shell monkey -p tech.finux.frozenopus -c android.intent.category.LAUNCHER 1
+          sleep 6
+          adb shell dumpsys activity activities > activities
+          grep -E '(mResumedActivity|topResumedActivity).*FrozenGateActivity' activities || { adb logcat -b crash -d; exit 1; }
+          adb shell cmd role add-role-holder --user 0 android.app.role.SMS tech.finux.frozenopus
+          adb shell dumpsys role > roles
+          grep -A4 'android.app.role.SMS' roles | grep -E 'tech[.]finux[.]frozenopus([^a-zA-Z0-9_.]|$)'
+          echo "Verified side-by-side install, cold-start lock and SMS role on API 35."

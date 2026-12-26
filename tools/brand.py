@@ -249,8 +249,6 @@ change(thread, "        isActivityVisible = true", """        isActivityVisible 
         binding.root.post { if (!isDestroyed && isActivityVisible) updateWaveComposer() }""")
 change(thread, "        isActivityVisible = false", """        isActivityVisible = false
         plainOverride = null""")
-change(thread, "            threadItems = latestThreadItems\n            refreshMenuItems()",
-       "            threadItems = latestThreadItems\n            refreshMenuItems()\n            updateWaveComposer()")
 change(thread, "        val archiveAvailable = config.isArchiveAvailable",
        "        updateWaveComposer()\n        val archiveAvailable = config.isArchiveAvailable")
 change(thread, "    private fun saveDraftMessage() {", """    private fun saveDraftMessage() {
@@ -268,3 +266,47 @@ if "--leet" in sys.argv[2:]:
                                                        'name="app_launcher_name">FrozenOpus Leet<'))
     change("app/build.gradle.kts", "isMinifyEnabled = true", "isMinifyEnabled = false")
     change("app/build.gradle.kts", "isShrinkResources = true", "isShrinkResources = false")
+
+# Decline implicit background sends to protected peers. A plaintext exception is
+# valid only in the interactive thread that the user explicitly switched to SMS.
+messaging = main + "kotlin/org/fossify/messages/messaging/Messaging.kt"
+change(messaging, "    messageId: Long? = null\n) {\n    val settings = getSendMessageSettings()",
+       """    messageId: Long? = null,
+    plainRecipient: String? = null
+) {
+    if (addresses.size == 1) {
+        val peer = org.smssecure.smssecure.drop.WaveTransport.number(this, addresses.single())
+        if (peer.isNotEmpty() && peer != plainRecipient &&
+            org.smssecure.smssecure.drop.WaveTransport.protectedThread(this, peer)) {
+            toast(msg = "SMS blocked. Open the secure conversation.", length = LENGTH_LONG)
+            return
+        }
+    }
+    val settings = getSendMessageSettings()""")
+change(thread, "sendMessageCompat(text, addresses, subscriptionId, attachments, messageToResend)",
+       "sendMessageCompat(text, addresses, subscriptionId, attachments, messageToResend, plainOverride)")
+change(thread, "    private fun launchScheduleSendDialog(originalDateTime: DateTime? = null) {",
+       """    private fun launchScheduleSendDialog(originalDateTime: DateTime? = null) {
+        val peer = waveNumber()
+        if (peer != null && WaveTransport.protectedThread(this, peer)) {
+            Toast.makeText(this, "Scheduled SMS is off for secure contacts.", Toast.LENGTH_LONG).show()
+            return
+        }""")
+change(main + "kotlin/org/fossify/messages/receivers/ScheduledMessageReceiver.kt",
+       "        val attachments = message.attachment?.attachments ?: emptyList()",
+       """        if (addresses.size == 1) {
+            val peer = org.smssecure.smssecure.drop.WaveTransport.number(context, addresses.single())
+            if (peer.isNotEmpty() && org.smssecure.smssecure.drop.WaveTransport.protectedThread(context, peer)) {
+                Handler(Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, "Scheduled SMS blocked for a secure contact.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+        }
+        val attachments = message.attachment?.attachments ?: emptyList()""")
+
+change(thread, "        participants.add(contact)\n        showSelectedContacts()",
+       "        participants.add(contact)\n        updateWaveComposer()\n        showSelectedContacts()")
+change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
+       "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")

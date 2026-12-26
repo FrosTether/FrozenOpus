@@ -20,6 +20,7 @@ internal object WaveMms {
         val name = if (wave) "FrozenWave.wav" else "Frozen.ice"
         message.addMedia(payload, if (wave) "audio/wav" else "application/octet-stream", name, name)
         val transaction = Transaction(context, settings)
+        check(transaction.checkMMS(message))
         transaction.setExplicitBroadcastForSentMms(Intent(context, MmsSentReceiver::class.java))
         transaction.sendNewMessage(message)
     }
