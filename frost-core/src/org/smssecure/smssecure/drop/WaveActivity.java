@@ -39,11 +39,14 @@ public final class WaveActivity extends Activity {
   private Runnable waiting;
   private SharedPreferences prefs;
   private String who;
+  private boolean standalone;
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
     who = getIntent().getStringExtra("participant");
-    if (who == null || who.trim().isEmpty()) { finish(); return; }
+    standalone = who == null;
+    if (standalone) who = "Offline contact";
+    if (who.trim().isEmpty()) { finish(); return; }
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     prefs = getSharedPreferences("wave-style", MODE_PRIVATE);
     ScrollView scroll = new ScrollView(this);
@@ -54,6 +57,14 @@ public final class WaveActivity extends Activity {
     body.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
     scroll.addView(body);
     setContentView(scroll);
+    if (standalone && !getPackageName().equals(android.provider.Telephony.Sms.getDefaultSmsPackage(this))) {
+      button("Open SMS/MMS inbox", v -> {
+        if (!FrozenGate.needsUnlock()) {
+          startActivity(new Intent().setClassName(this, "org.fossify.messages.activities.MainActivity"));
+        }
+      });
+      label("Try a private wave below without switching SMS apps.", 15, Color.LTGRAY);
+    }
     label("Your public wave", 25, ORANGE);
     mine = label("Unlocking…", 15, Color.WHITE);
     label("Stereo headphones · start at low volume", 14, Color.LTGRAY);
@@ -80,6 +91,7 @@ public final class WaveActivity extends Activity {
     contact = label(who, 16, Color.WHITE);
     button("Open a wave or encrypted file", v -> {
       if (busy) return;
+      if (!loaded) { resumeWork(); return; }
       try {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
@@ -101,7 +113,7 @@ public final class WaveActivity extends Activity {
     send = button("Share encrypted .ice", v -> encrypt());
     updatePeer(null);
     label("Experimental · Opens once within 24 hours. No saved private chat history. Ordinary SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
-    button("Back to SMS/MMS", v -> finish());
+    button(standalone ? "Close" : "Back to SMS/MMS", v -> finish());
   }
 
   private void describe() {
@@ -112,6 +124,7 @@ public final class WaveActivity extends Activity {
 
   private void wave(boolean preview) {
     int i = beat.getSelectedItemPosition(), j = tone.getSelectedItemPosition(), n = length.getProgress();
+    if (!loaded) { resumeWork(); return; }
     prefs.edit().putInt("beat", i).putInt("tone", j).putInt("length", n).apply();
     work(() -> {
       try (FrostDrop me = store.unlock()) {
@@ -254,10 +267,10 @@ public final class WaveActivity extends Activity {
   private void resumeWork() {
     if (!active || isFinishing() || FrozenGate.needsUnlock()) return;
     if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); }
-    if (busy) return;
+    if (busy || !active || isFinishing()) return;
     if (!loaded) {
       work(() -> {
-        store = new DropStore(this, who);
+        store = new DropStore(this, standalone ? "offline" : "sms:" + who);
         try (FrostDrop me = store.unlock()) {
           FrostAudio.Address saved = store.peer();
           String code = me.self.fotrId() + "\n" + FrostDrop.safety(me.self);
@@ -274,7 +287,7 @@ public final class WaveActivity extends Activity {
   @Override protected void onPause() {
     active = false;
     stop();
-    if (result != null) result.setText("");
+    if (result != null) { result.setText(""); status.setText("Compare codes with each other before messaging."); }
     super.onPause();
   }
 

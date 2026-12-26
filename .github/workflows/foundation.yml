@@ -7,6 +7,14 @@ permissions:
   contents: read
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: foundation
+            overlay: ""
+          - variant: standalone
+            overlay: "--side-by-side"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +29,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Apply FrozenOpus foundation overlay
-        run: python3 tools/brand.py upstream
+        run: python3 tools/brand.py upstream ${{ matrix.overlay }}
       - name: Test wave and hybrid crypto before building
         run: bash tools/crypto-jvm.sh
       - name: Build FOSS debug APK
@@ -39,5 +47,5 @@ jobs:
           (cd output && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: FrozenOpus-foundation-unverified
+          name: FrozenOpus-${{ matrix.variant }}-unverified
           path: output/

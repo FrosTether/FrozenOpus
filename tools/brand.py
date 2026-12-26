@@ -199,3 +199,31 @@ change(thread, "            R.id.block_number -> blockNumber()", """            
                 }
             }
             R.id.block_number -> blockNumber()""")
+
+# Before taking the system SMS role, let a new installation try a private wave independently.
+change(main + "kotlin/org/fossify/messages/activities/SplashActivity.kt",
+       "        startActivity(Intent(this, MainActivity::class.java))",
+       """        if (android.provider.Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
+            startActivity(Intent(this, MainActivity::class.java))
+        } else {
+            startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
+        }""")
+
+# An isolated debug install is useful when the first preview's ephemeral signing key is gone.
+if "--side-by-side" in sys.argv[2:]:
+    change("app/build.gradle.kts", 'applicationIdSuffix = ".debug"', 'applicationIdSuffix = ".wave.debug"')
+    change("app/build.gradle.kts", 'archivesName = "FrozenOpus-$versionCode"',
+           'archivesName = "FrozenOpus-Wave-$versionCode"')
+    change("app/src/debug/res/values/strings.xml", ">FrozenOpus<", ">FrozenOpus Wave<")
+
+change(main + "res/menu/menu_main.xml", '    <item\n        android:id="@+id/show_recycle_bin"',
+       """    <item
+        android:id="@+id/frozen_wave"
+        android:title="@string/frozen_wave"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/show_recycle_bin" """.rstrip())
+change(main + "kotlin/org/fossify/messages/activities/MainActivity.kt",
+       "                R.id.show_recycle_bin -> launchRecycleBin()",
+       """                R.id.frozen_wave -> startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
+                R.id.show_recycle_bin -> launchRecycleBin()""")
