@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import re
 import shutil
+import os
 
 root = Path(sys.argv[1])
 
@@ -156,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=33")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.9-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=36")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.12-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -189,6 +190,10 @@ change("app/src/debug/res/values/strings.xml", ">Messages_debug<", ">FrozenOpus<
 shutil.copytree(source.parents[1] / "frost-staging/src", root / "app/src/main/java", dirs_exist_ok=True)
 main = "app/src/main/"
 change(main + "AndroidManifest.xml", "    </application>", """        <activity
+            android:name="org.smssecure.smssecure.drop.SmsStartActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
             android:name="org.smssecure.smssecure.drop.WaveActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -219,13 +224,13 @@ change(thread, "            R.id.block_number -> blockNumber()", """            
             }
             R.id.block_number -> blockNumber()""")
 
-# Before taking the system SMS role, let a new installation try a private wave independently.
+# Keep the original Messages inbox. No Wave identity is required to choose the SMS role.
 change(main + "kotlin/org/fossify/messages/activities/SplashActivity.kt",
        "        startActivity(Intent(this, MainActivity::class.java))",
-       """        if (android.provider.Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
+       """        if (org.smssecure.smssecure.drop.SmsStartActivity.isDefault(this)) {
             startActivity(Intent(this, MainActivity::class.java))
         } else {
-            startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
+            startActivity(Intent(this, org.smssecure.smssecure.drop.SmsStartActivity::class.java))
         }""")
 
 # An isolated debug install is useful when the first preview's ephemeral signing key is gone.
@@ -250,10 +255,14 @@ change(main + "kotlin/org/fossify/messages/activities/MainActivity.kt",
 # Install the private composer and MMS bridge for one-to-one threads.
 leet = Path(__file__).resolve().parent / "leet"
 shutil.copyfile(leet / "WaveMms.kt", root / main / "kotlin/WaveMms.kt")
+change(main + "AndroidManifest.xml", "    <queries>", """    <queries>
+        <intent>
+            <action android:name="android.provider.Telephony.SMS_DELIVER" />
+        </intent>""")
 change(main + "AndroidManifest.xml", 'android:allowBackup="true"', 'android:allowBackup="false"')
 layout = main + "res/layout/activity_thread.xml"
 change(layout, 'app:layout_constraintBottom_toTopOf="@id/message_holder"',
-       'app:layout_constraintBottom_toTopOf="@id/frozen_bar"')
+       'app:layout_constraintBottom_toTopOf="@id/frozen_start"')
 anchor = '        <include\n            android:id="@+id/message_holder"'
 change(layout, anchor, (leet / "composer.xml.inc").read_text() + anchor)
 change(thread, "import android.annotation.SuppressLint", """import android.annotation.SuppressLint
@@ -284,15 +293,32 @@ change(thread, "            threadSendMessage.setOnLongClickListener {",
        "            threadSendMessage.setOnLongClickListener {\n                if (!allowPlainSend()) return@setOnLongClickListener true")
 # Release package is tech.finux.frozenopus, separate from historic ephemeral .debug builds.
 if "--leet" in sys.argv[2:]:
+    # Restrict only an explicit architecture-specific build. Keep main's
+    # existing universal output by default until signed release is reviewed.
+    abi = os.environ.get("FROZENOPUS_ABI", "")
+    if abi:
+        abis = abi.split(",")
+        if not set(abis) <= {"arm64-v8a", "armeabi-v7a", "x86_64"}:
+            raise RuntimeError("Unsupported explicit APK architecture")
+        change("app/build.gradle.kts", "    defaultConfig {", "    defaultConfig {\n        ndk { abiFilters += listOf("
+               + ", ".join(f'"{name}"' for name in abis) + ") }")
+    if os.environ.get("FROZENOPUS_COMPRESS_JNI") == "1":
+        # Smaller downloadable APK; Android extracts native libraries at install.
+        # Does not change crypto or claim smaller installed footprint.
+        change("app/build.gradle.kts", '        jniLibs.excludes += "**/libsignal_jni_testing.so"',
+               '        jniLibs.excludes += "**/libsignal_jni_testing.so"\n        jniLibs.useLegacyPackaging = true')
+
+
     for strings in (root / main / "res").glob("values*/strings.xml"):
         strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
-                                                       'name="app_launcher_name">FrozenOpus Leet<'))
-    # libsignal ships about 110 MB of debug symbols per ABI. Gradle strips them only when it
-    # is told which installed NDK to use. x86_64 stays so the emulator tests the released file.
+                                                       'name="app_launcher_name">FroZSine Messenger<')
+                           .replace('FrozenOpus is locked', 'FroZSine Messenger is locked')
+                           .replace('password to use FrozenOpus.', 'password to use FroZSine Messenger.'))
+    # libsignal ships over 110 MB of debug symbols per architecture. Gradle strips them only when
+    # it is told which installed NDK to use.
     change("app/build.gradle.kts", "    defaultConfig {", """    ndkVersion = File(System.getenv("ANDROID_NDK_HOME")
         ?: error("Set ANDROID_NDK_HOME so libsignal can be stripped")).name
-    defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }""")
+    defaultConfig {""")
     rules = root / "app/proguard-rules.pro"
     rules.write_text(rules.read_text() + (leet / "keep.pro").read_text())
 
@@ -339,3 +365,13 @@ change(thread, "        participants.add(contact)\n        showSelectedContacts(
        "        participants.add(contact)\n        updateWaveComposer()\n        showSelectedContacts()")
 change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
        "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")
+
+# Inbox captions identify attachments, never prove sender authenticity.
+change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt",
+       "text = smsDraft ?: conversation.snippet", """text = smsDraft ?: when (conversation.snippet) {
+                    org.smssecure.smssecure.crypto.WaveRoute.REQUEST -> "Wave request · Review sender"
+                    org.smssecure.smssecure.crypto.WaveRoute.REPLY -> "Wave reply · Compare codes"
+                    org.smssecure.smssecure.crypto.WaveRoute.MESSAGE -> "Private attachment · Open to verify"
+                    org.smssecure.smssecure.crypto.WaveRoute.OTR -> "OTR setup · Open to verify"
+                    else -> conversation.snippet
+                }""")

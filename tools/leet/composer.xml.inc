@@ -1,3 +1,16 @@
+        <Button
+            android:id="@+id/frozen_start"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:visibility="gone"
+            android:text="Start encrypted session"
+            android:textAllCaps="false"
+            android:textColor="#FFFFA45C"
+            android:backgroundTint="#FF181818"
+            app:layout_constraintBottom_toTopOf="@id/frozen_bar"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
         <LinearLayout
             android:id="@+id/frozen_bar"
             android:layout_width="0dp"

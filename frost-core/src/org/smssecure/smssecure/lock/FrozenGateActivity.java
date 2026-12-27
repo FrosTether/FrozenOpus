@@ -5,6 +5,7 @@
  */
 package org.smssecure.smssecure.lock;
 
+import org.smssecure.smssecure.drop.FrostUi;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.graphics.Color;
@@ -41,23 +42,25 @@ public final class FrozenGateActivity extends FragmentActivity {
 
     LinearLayout root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
-    root.setBackgroundColor(Color.BLACK);
-    root.setGravity(Gravity.CENTER_HORIZONTAL);
-    root.setPadding(dp(28), dp(72), dp(28), dp(28));
+    root.setBackgroundColor(FrostUi.BG);
+    root.setGravity(Gravity.CENTER);
+    root.setPadding(dp(28), dp(40), dp(28), dp(40));
+    FrostUi.mark(root);
 
-    TextView title = label(getString(R.string.frozen_gate_title), 26, FrozenLock.DEACON_ORANGE, true);
-    status = label(getString(R.string.frozen_gate_body), 16, Color.WHITE, false);
+    TextView title = label(getString(R.string.frozen_gate_title), 26, FrostUi.TEXT, true);
+    status = label(getString(R.string.frozen_gate_body), 16, FrostUi.MUTED, false);
     status.setPadding(0, dp(16), 0, dp(24));
 
     Button action = new Button(this);
-    action.setAllCaps(false);
-    action.setTextColor(Color.BLACK);
-    action.setBackgroundColor(FrozenLock.DEACON_ORANGE);
+    FrostUi.button(action, true);
 
     root.addView(title);
     root.addView(status);
     root.addView(action);
-    setContentView(root);
+    android.widget.ScrollView frame = new android.widget.ScrollView(this);
+    frame.setFillViewport(true);
+    frame.addView(root);
+    setContentView(frame);
 
     KeyguardManager keyguard = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
     if (keyguard == null || !keyguard.isDeviceSecure()) {
