@@ -157,12 +157,13 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=36")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.12-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=37")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.13-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
        'dependencies {\n    implementation("org.bouncycastle:bcprov-jdk15to18:1.80")\n    implementation(')
+shutil.copytree(source.parent / "assets", root / "app/src/main/assets", dirs_exist_ok=True)
 protocol = source.parents[1] / "protocol"
 shutil.copytree(protocol / "src", root / "app/src/main/java", dirs_exist_ok=True)
 shutil.copytree(protocol / "notices", root / "app/src/main/assets/protocol-notices", dirs_exist_ok=True)

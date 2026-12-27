@@ -5,6 +5,8 @@ import android.content.Context;
 import android.telephony.PhoneNumberUtils;
 import android.telephony.TelephonyManager;
 import android.telephony.SubscriptionManager;
+import java.io.*;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.Consumer;
 import org.smssecure.smssecure.crypto.*;
@@ -12,6 +14,7 @@ import org.smssecure.smssecure.lock.FrozenGate;
 
 /** No SMS fallback. Only original signed Wave bytes or already sealed ICE enter the MMS stack. */
 public final class WaveTransport {
+  public static final int FAILED = 0, SENT = 1, REQUESTED = 2, WAITING = 3;
   private WaveTransport() {}
 
   public static String number(Context context, String raw) {
@@ -33,7 +36,41 @@ public final class WaveTransport {
     } catch (Exception unavailable) { return true; }
   }
 
+  private static byte[] asset(Context ctx, String type) throws IOException {
+    try (InputStream in = ctx.getAssets().open("frostopus/carrier." + type);
+         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      byte[] chunk = new byte[8192];
+      int n;
+      while ((n = in.read(chunk)) != -1) out.write(chunk,0,n);
+      return out.toByteArray();
+    }
+  }
+
+  static FrostOpus codec(Context ctx) throws IOException {
+    return new FrostOpus(asset(ctx,"opus"),asset(ctx,"wav"));
+  }
+
+  /** Creates fresh keys, saves them as waiting for a reply and returns the signed WAV. */
+  static byte[] request(DropStore store) throws Exception {
+    byte[] seed = FrostedPqIdentity.newSeed();
+    try (FrostDrop me = store.unlock(); FrostDrop temp = new FrostDrop(seed)) {
+      long now = System.currentTimeMillis();
+      SignalChannel signal = SignalChannel.create();
+      byte[] wave = me.handshake(temp,1440,null,now,signal.offer());
+      WaveHandshake parsed = WaveHandshake.parse(wave,now);
+      store.end();
+      store.saveSession(signal.save(),parsed,true);
+      return wave;
+    } finally { Arrays.fill(seed,(byte)0); }
+  }
+
   static void queue(Context ctx, String who, int sim, String caption, byte[] payload) throws Exception {
+    queue(ctx,who,sim,caption,payload,false);
+  }
+
+  /** original sends the full WAV, for a phone whose app can't read the small Opus form. */
+  static void queue(Context ctx, String who, int sim, String caption, byte[] payload,
+                    boolean original) throws Exception {
     if (FrozenGate.needsUnlock() || who.isEmpty() || !who.equals(number(ctx, who))
         || !SmsStartActivity.isDefault(ctx))
       throw new SecurityException();
@@ -47,27 +84,38 @@ public final class WaveTransport {
       throw new SecurityException();
     }
     int id = sim >= 0 ? sim : SubscriptionManager.getDefaultSmsSubscriptionId();
-    WaveMms.submit(ctx.getApplicationContext(),who,id,caption,payload,control);
+    if (!control) WaveMms.submit(ctx.getApplicationContext(),who,id,caption,payload,"Frozen.ice","application/octet-stream");
+    else if (original) WaveMms.submit(ctx.getApplicationContext(),who,id,caption,payload,"FrozenWave.wav","audio/wav");
+    else WaveMms.submit(ctx.getApplicationContext(),who,id,caption,codec(ctx).pack(payload),"FrozenWave.opus","audio/ogg");
   }
 
-  public static void encrypt(Context context, String who, int sim, String text, Consumer<Boolean> callback) {
+  public static void encrypt(Context context, String who, int sim, String text, Consumer<Integer> callback) {
     Context app = context.getApplicationContext();
     WaveActivity.WORK.execute(() -> {
-      boolean ok = false;
+      int outcome = FAILED;
       try {
         DropStore store = new DropStore(app,"sms:" + who);
         try (DropStore.Session session = store.session()) {
-          if (session == null || session.remote == null) throw new SecurityException();
+          if (session != null && session.remote == null) outcome = WAITING;
+          else if (session == null) {
+            // Known contact without keys: ask for new ones. The draft stays put and is never sent as SMS.
+            if (store.peer() == null || !store.hasIdentity()) throw new SecurityException();
+            byte[] wave = request(store);
+            try { queue(app,who,sim,WaveRoute.REQUEST,wave); }
+            catch (Exception failed) { store.end(); throw failed; }
+            outcome = REQUESTED;
+          } else {
           int minutes = app.getSharedPreferences("wave-style",Context.MODE_PRIVATE)
               .getInt("view-minutes",ViewTimer.DEFAULT);
           byte[] envelope = session.encrypt(text,minutes);
           if (session.end <= System.currentTimeMillis()) throw new SecurityException();
           queue(app,who,sim,WaveRoute.MESSAGE,envelope);
-          ok = true;
+          outcome = SENT;
+          }
         }
       } catch (Exception | LinkageError ignored) { /* Leave the private draft intact and never call SMS. */ }
-      boolean queued = ok;
-      new android.os.Handler(app.getMainLooper()).post(() -> callback.accept(queued));
+      int result = outcome;
+      new android.os.Handler(app.getMainLooper()).post(() -> callback.accept(result));
     });
   }
 }

@@ -138,8 +138,8 @@ public final class FrostAudioModem {
         }
         // Quadratic phases keep the peak of all the summed tones low.
         double angle = phase[c] * Math.PI / 2 + Math.PI * c * c / carriers;
-        re[layout.bin(c)] = Math.cos(angle);
-        im[layout.bin(c)] = Math.sin(angle);
+        re[layout.bin(c)] = StrictMath.cos(angle);
+        im[layout.bin(c)] = StrictMath.sin(angle);
       }
       fft(re, im, true);
       for (int i = 0; i < layout.symbol; i++) {
@@ -329,7 +329,7 @@ public final class FrostAudioModem {
     double length = CHIRP / (double) RATE, from = 800, to = 5400;
     for (int i = 0; i < CHIRP; i++) {
       double t = i / (double) RATE, fade = Math.min(1, Math.min(i, CHIRP - 1 - i) / 240.0);
-      out[i] = fade * Math.sin(2 * Math.PI * (from * t + (to - from) * t * t / (2 * length)));
+      out[i] = fade * StrictMath.sin(2 * Math.PI * (from * t + (to - from) * t * t / (2 * length)));
     }
     return out;
   }
@@ -347,8 +347,8 @@ public final class FrostAudioModem {
       for (int j = Math.max(0, mid - reach + 1); j <= Math.min(x.length - 1, mid + reach); j++) {
         double d = at - j, w = d / reach;
         if (Math.abs(w) >= 1) continue;
-        double s = Math.abs(d) < 1e-9 ? cut : Math.sin(Math.PI * d * cut) / (Math.PI * d);
-        sum += x[j] * s * (0.5 + 0.5 * Math.cos(Math.PI * w));
+        double s = Math.abs(d) < 1e-9 ? cut : StrictMath.sin(Math.PI * d * cut) / (Math.PI * d);
+        sum += x[j] * s * (0.5 + 0.5 * StrictMath.cos(Math.PI * w));
       }
       out[i] = (float) sum;
     }
@@ -395,8 +395,8 @@ public final class FrostAudioModem {
     }
     double[] cos = new double[n / 2], sin = new double[n / 2];
     for (int i = 0; i < n / 2; i++) {
-      cos[i] = Math.cos(2 * Math.PI * i / n);
-      sin[i] = (inverse ? 1 : -1) * Math.sin(2 * Math.PI * i / n);
+      cos[i] = StrictMath.cos(2 * Math.PI * i / n);
+      sin[i] = (inverse ? 1 : -1) * StrictMath.sin(2 * Math.PI * i / n);
     }
     for (int len = 2; len <= n; len <<= 1) {
       int half = len / 2, step = n / len;

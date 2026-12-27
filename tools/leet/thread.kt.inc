@@ -122,7 +122,8 @@
                 FrozenGate.needsUnlock() || !isActivityVisible) return@setOnClickListener
             sendingPrivate = true
             binding.frozenSend.isEnabled = false
-            WaveTransport.encrypt(this, number, waveSim(), draft) { submitted ->
+            WaveTransport.encrypt(this, number, waveSim(), draft) { result ->
+                val submitted = result == WaveTransport.SENT
                 if (!isDestroyed && !isFinishing) {
                     sendingPrivate = false
                     binding.frozenSend.isEnabled = true
@@ -130,8 +131,12 @@
                         binding.frozenDraft.text.clear()
                     }
                     if (isActivityVisible && !FrozenGate.needsUnlock()) {
-                        val outcome = if (submitted) "Encrypted MMS submitted"
-                            else "Could not submit encrypted MMS. Check the session, SIM and permissions."
+                        val outcome = when (result) {
+                            WaveTransport.SENT -> "Encrypted MMS submitted"
+                            WaveTransport.REQUESTED -> "New keys requested by MMS. Your message is kept here. Send it after the reply."
+                            WaveTransport.WAITING -> "Waiting for the other phone's keys. Your message is kept here."
+                            else -> "Could not submit encrypted MMS. Check the session, SIM and permissions."
+                        }
                         android.widget.Toast.makeText(this, outcome, android.widget.Toast.LENGTH_LONG).show()
                     }
                 }
