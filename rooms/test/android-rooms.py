@@ -28,6 +28,8 @@ def packages():
 
 
 def nodes():
+    # A failed dump must not leave the screen before it in place.
+    adb("shell", "rm", "-f", "/sdcard/window.xml")
     adb("shell", "uiautomator", "dump", "/sdcard/window.xml", check=False)
     try:
         return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml", check=False)).iter("node"))
@@ -108,9 +110,10 @@ def open_rooms(hidden=None):
     typed = 0
     for _ in range(60):
         shown = nodes()
-        if hidden and any(hidden in words(n) for n in shown):
+        if hidden and not typed and any(hidden in words(n) for n in shown):
+            print("Showed too early:", [(n.get("package"), n.get("class"), words(n)) for n in shown if words(n).strip()])
             raise RuntimeError("Room messages showed before unlocking")
-        inside = [n for n in shown if n.get("package") == PACKAGE and named("Rooms")(n)]
+        inside = [n for n in shown if n.get("package") == PACKAGE and n.get("class") == "android.widget.Button" and named("Rooms")(n)]
         if inside:
             if not typed:
                 raise RuntimeError("The app opened without asking for the screen lock")
