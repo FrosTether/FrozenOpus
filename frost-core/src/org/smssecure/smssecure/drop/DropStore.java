@@ -53,6 +53,48 @@ final class DropStore implements FrostDrop.Receipt {
     if (!Arrays.equals(f.readFully(), sealed)) throw new IOException("Failed to save");
   }
 
+  boolean hasIdentity() throws Exception {
+    byte[] master = read(MASTER);
+    if (master == null) return false;
+    try {
+      if (master.length != 32) throw new SecurityException("Invalid saved identity");
+      return true;
+    } finally { Arrays.fill(master,(byte)0); }
+  }
+
+  byte[] backupIdentity(char[] pass) throws Exception {
+    byte[] master = read(MASTER);
+    if (master == null) throw new SecurityException("No local identity");
+    try { return IdentityBackup.seal(master,pass); }
+    finally { Arrays.fill(master,(byte)0); }
+  }
+
+  void restoreIdentity(byte[] backup, char[] pass) throws Exception {
+    byte[] master = IdentityBackup.open(backup,pass);
+    byte[] existing = null;
+    try {
+      existing = read(MASTER);
+      if (existing != null && !MessageDigest.isEqual(existing,master))
+        throw new SecurityException("Existing identity differs; never overwrite it");
+      if (existing == null) {
+        // A missing master with remaining authenticated peer/session records is
+        // not a clean install. Keep those records untouched for recovery.
+        String[] records=app.getNoBackupFilesDir().list();
+        if(records==null)throw new IOException("Could not inspect identity storage");
+        for(String name:records) if(name.startsWith("wave-peer-") || name.startsWith("frozenopus.session."))
+          throw new SecurityException("Existing records need independent recovery");
+        write(MASTER,master);
+      }
+      byte[] reread = read(MASTER);
+      try {
+        if (!MessageDigest.isEqual(master,reread)) throw new SecurityException("Restored identity mismatch");
+      } finally { if (reread != null) Arrays.fill(reread,(byte)0); }
+    } finally {
+      Arrays.fill(master,(byte)0);
+      if(existing != null) Arrays.fill(existing,(byte)0);
+    }
+  }
+
   FrostDrop unlock() throws Exception {
     byte[] master = read(MASTER);
     boolean fresh = master == null;

@@ -22,3 +22,13 @@ assert 'protectedThread(context, peer)' in (pkg / 'receivers/ScheduledMessageRec
 assert 'check(transaction.checkMMS(message))' in (main / 'kotlin/WaveMms.kt').read_text()
 assert ET.parse(main / 'AndroidManifest.xml').find('application').get(attr+'allowBackup') == 'false'
 print('Private composer, draft, background send and MMS guards present.')
+splash=(pkg / 'activities/SplashActivity.kt').read_text()
+assert 'Telephony.Sms.getDefaultSmsPackage(this) == packageName' in splash
+assert 'startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))' in splash
+wave=(main / 'java/org/smssecure/smssecure/drop/WaveActivity.java').read_text()
+assert 'if (!store.hasIdentity() && !createRequested)' in wave
+assert 'if (sms != null) sms.setEnabled(false)' in wave
+assert 'Intent.ACTION_CREATE_DOCUMENT' in wave and 'store.restoreIdentity(blob,pass)' in wave
+store=(main / 'java/org/smssecure/smssecure/drop/DropStore.java').read_text()
+assert 'Existing identity differs; never overwrite it' in store
+print('Optional SMS startup, explicit first identity creation and encrypted recovery gates present.')

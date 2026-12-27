@@ -84,6 +84,36 @@ public final class ProtocolVectors {
       bob.read(alice.send("reply"+i),"reply"+i);
     }
     System.out.println("PASS signed 4s Wave, Signal PQXDH, bidirectional ratchet, restore, reorder and rejection");
+    // A worker can open a snapshot and then be delayed past expiration.
+    // This object must not encrypt, decrypt, start/continue OTR or save.
+    long[] time = {now};
+    SecureChat expiring = new SecureChat(alice.state,"expired-vector",now+1,() -> time[0]);
+    byte[] incoming = bob.send("delayed for expiration test");
+    time[0] = now+1;
+    reject(() -> expiring.send("expired outgoing",15));
+    reject(() -> expiring.receive(Ice.parse(incoming,false)));
+    reject(() -> expiring.beginOtr());
+    reject(() -> expiring.continueOtr(Ice.parse(incoming,false)));
+    reject(() -> expiring.snapshot());
+    check(expiring.status().equals("Session expired"));
+    // Force the clock to expire between the first and final check.
+    int[] calls = {0};
+    SecureChat lateSend = new SecureChat(alice.state,"late-send-vector",now+1,
+        () -> calls[0]++ < 2 ? now : now+1);
+    reject(() -> lateSend.send("do not publish a late ciphertext",15));
+    calls[0] = 0;
+    SecureChat lateCommit = new SecureChat(alice.state,"late-commit-vector",now+1,
+        () -> calls[0]++ < 2 ? now : now+1);
+    reject(() -> lateCommit.snapshot());
+    calls[0] = 0;
+    SecureChat lateRead = new SecureChat(alice.state,"late-read-vector",now+1,
+        () -> calls[0]++ < 2 ? now : now+1);
+    reject(() -> lateRead.receive(Ice.parse(incoming,false)));
+
+    // Existing valid snapshot was not changed by expired operations.
+    alice.read(incoming,"delayed for expiration test");
+    System.out.println("PASS expiry at operation and commit boundary");
+
     byte[] delayed = bob.send("before upgrade");
     byte[] query = alice.step(null);
     reject(() -> alice.send("no fallback"));
