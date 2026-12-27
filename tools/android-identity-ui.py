@@ -142,7 +142,8 @@ else:
 stop();launch();time.sleep(3);unlock()
 assert identity()==first,"Identity changed after process restart"
 folder=shell("pm","path",PACKAGE).split("package:")[1].strip().rsplit("/",1)[0]
-print("Installed app files in MB:",shell("du","-sm",folder).split()[0],flush=True)
+# adb may not read the compiled-code folder, so du reports the APK and unpacked libraries only.
+print("Installed APK and libraries in MB:",shell("du -sm "+folder+" 2>/dev/null || true").split()[0],flush=True)
 print("PASS Android credential gate and same public identity after restart with SMS denied.",flush=True)
 # Test actual DocumentsUI encrypted export and restore on the disposable emulator.
 scroll_top();click("Back up local identity");set_fields(2);click_action("Encrypt")
