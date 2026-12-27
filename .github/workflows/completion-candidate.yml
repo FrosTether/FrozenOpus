@@ -100,4 +100,8 @@ jobs:
           adb logcat -b crash -d > crash
           ! grep -qi 'FATAL EXCEPTION' crash
           echo 'PASS internal-only emulator cold start at secure lock, no SMS role or SMS permissions.'
-          python3 tools/android-identity-ui.py
+          if ! python3 tools/android-identity-ui.py; then
+            adb logcat -b crash -d
+            adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
+            exit 1
+          fi

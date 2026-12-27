@@ -637,6 +637,9 @@ public final class WaveActivity extends Activity {
             createIdentity.setVisibility(View.VISIBLE);
             mine.setText("No identity yet. Create one or restore your encrypted backup.");
             request.setEnabled(false);
+            // SAF result may have arrived while the initial identity check ran.
+            // Process it now; do not silently leave the chosen file queued.
+            resumeWork();
           };
         }
         try (FrostDrop me = store.unlock()) {

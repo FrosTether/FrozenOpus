@@ -97,6 +97,9 @@ def scroll_top():
     size=shell("wm","size");w,h=map(int,re.findall(r"(\d+)x(\d+)",size)[-1])
     for _ in range(4):shell("input","swipe",str(w//2),str(int(h*.25)),str(w//2),str(int(h*.8)),"300")
 def set_fields(count):
+    expected="Encrypt identity backup" if count==2 else "Restore FroZSine identity"
+    wait_for(lambda n:n.get("text","").strip().casefold()==expected.casefold(),60)
+    wait_for(lambda n:n.get("class")=="android.widget.EditText",30)
     root=dump()
     edits=[n for n in root.iter("node") if n.get("class")=="android.widget.EditText"]
     if len(edits)!=count:raise AssertionError("Recovery credential fields missing")
@@ -147,7 +150,12 @@ stop()
 shell("pm","clear",PACKAGE)
 launch();time.sleep(3);unlock()
 click("Restore encrypted identity backup")
-click("FrozenOpus-identity.frostchain",40)
+# ACTION_OPEN_DOCUMENT can return immediately or need an explicit Open action.
+tap(wait_for(lambda n:n.get("text","").strip()=="FrozenOpus-identity.frostchain",40))
+next_ui=wait_for(lambda n:n.get("text","").strip().casefold()=="restore frozsine identity"
+    or (n.get("text","").strip().casefold()=="open" and n.get("clickable")=="true"),60)
+if next_ui.get("text","").strip().casefold()=="open":
+    tap(next_ui)
 set_fields(1);click_action("Restore")
 time.sleep(5)
 assert identity()==first,"Restored public identity does not match backup"
