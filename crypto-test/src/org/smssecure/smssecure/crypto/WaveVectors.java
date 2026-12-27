@@ -67,6 +67,36 @@ public final class WaveVectors {
       require(!first.reply && Arrays.equals(first.sender.hash(), a.self.hash()));
       reject(() -> a.handshake(sa, 15, first, now));
       byte[] answer = b.handshake(sb, 15, first, now);
+      FrostOpus codec = new FrostOpus(Files.readAllBytes(Paths.get("frost-core/assets/frostopus/carrier.opus")),
+          Files.readAllBytes(Paths.get("frost-core/assets/frostopus/carrier.wav")));
+      byte[] offer = new byte[8192];
+      new Random(7).nextBytes(offer);
+      for (byte[] wave : new byte[][]{request, answer, a.handshake(sa, 1440, null, now, offer)}) {
+        byte[] small = codec.pack(wave);
+        require(small.length < 71000 && Arrays.equals(codec.unpack(small), wave));
+        Files.write(Paths.get("build/wave.opus"), small);
+        for (int i = 0; i < small.length; i += 997) {
+          int at = i;
+          small[at] ^= 1;
+          reject(() -> WaveHandshake.parse(codec.unpack(small), now));
+          small[at] ^= 1;
+        }
+        // A forged record with a correct file checksum must still fail its signature.
+        byte[] packet = codec.unwrap(small);
+        for (int i = 4; i < packet.length; i += 1499) {
+          byte[] forged = packet.clone();
+          forged[i] ^= 1;
+          reject(() -> WaveHandshake.parse(codec.unpack(codec.wrap(forged)), now));
+        }
+      }
+      // Simultaneous requests: exactly one side keeps its own.
+      byte[] otherRequest = b.handshake(sb, 1440, null, now);
+      WaveHandshake left = WaveHandshake.parse(a.handshake(sa, 1440, null, now), now);
+      WaveHandshake right = WaveHandshake.parse(otherRequest, now);
+      require(right.yieldsTo(left.pending(), now) != left.yieldsTo(right.pending(), now));
+      require(!right.yieldsTo(left.pending(), now + 900000L) && !left.yieldsTo(right.pending(), now + 900000L));
+      require(!right.yieldsTo(null, now) && !left.yieldsTo(left.pending(), now));
+      System.out.println("Small Opus Wave rebuild, forgery and simultaneous request checks passed");
       WaveHandshake second = WaveHandshake.parse(answer, now);
       require(second.reply && Arrays.equals(second.sender.hash(), b.self.hash()));
       reject(() -> a.handshake(sa, 15, second, now));

@@ -50,13 +50,25 @@ public final class WaveHandshake {
     }
   }
 
+  private static byte[] bits(byte[] wave, int from, int length) {
+    byte[] out = new byte[length];
+    for (int i = 0; i < length * 8; i++)
+      out[i/8] |= (wave[46 + 4*(from*8+i)] & 1) << (7-i%8);
+    return out;
+  }
+
+  /** The embedded fields, unverified, exactly as long as they declare. */
+  static byte[] extract(byte[] wave) {
+    if (wave.length != 44 + 4 * FrostWave.RATE * 4) throw new SecurityException();
+    int length = ByteBuffer.wrap(bits(wave,SIZE,4)).getInt();
+    if (length < 0 || length > 8192 || SIZE+4+length > (wave.length-44)/32) throw new SecurityException();
+    return bits(wave,0,SIZE+4+length);
+  }
+
   public static WaveHandshake parse(byte[] wave, long now) throws Exception {
     if (wave.length != 44 + 4 * FrostWave.RATE * 4) throw new SecurityException();
     FrostAudio.Address sender = FrostWave.verify(wave);
-    byte[] fields = new byte[SIZE+4];
-    for (int i = 0; i < fields.length * 8; i++)
-      fields[i/8] |= (wave[46 + 4*i] & 1) << (7-i%8);
-    ByteBuffer in = ByteBuffer.wrap(fields);
+    ByteBuffer in = ByteBuffer.wrap(extract(wave));
     if (in.getInt() != MAGIC) throw new SecurityException();
     int kind = in.get();
     long time = in.getLong(), end = in.getLong();
@@ -68,12 +80,8 @@ public final class WaveHandshake {
     in.get(ref);
     byte[] address = new byte[FrostAudio.ADDRESS_LENGTH];
     in.get(address);
-    int length = in.getInt();
-    if (length < 0 || length > 8192 || fields.length+length > (wave.length-44)/32)
-      throw new SecurityException();
-    byte[] protocol = new byte[length];
-    for (int i = 0; i < length*8; i++)
-      protocol[i/8] |= (wave[46 + 4*(fields.length*8+i)] & 1) << (7-i%8);
+    byte[] protocol = new byte[in.getInt()];
+    in.get(protocol);
     FrostAudio.Address session = FrostAudio.Address.parse(address);
     if (MessageDigest.isEqual(sender.hash(), session.hash())) throw new SecurityException();
     return new WaveHandshake(sender, session, kind == 2, end,
@@ -83,6 +91,19 @@ public final class WaveHandshake {
   public byte[] pending() {
     if (reply) throw new SecurityException();
     return ByteBuffer.allocate(40).putLong(expires).put(digest).array();
+  }
+
+  /** Both phones may ask at the same moment. They compare the two digests and keep the lower one,
+   * so exactly one request is answered. An own request older than 15 minutes counts as lost. */
+  public boolean yieldsTo(byte[] pending, long now) {
+    if (reply || pending == null || pending.length != 40) return false;
+    ByteBuffer in = ByteBuffer.wrap(pending);
+    if (in.getLong() - FrostDrop.DAY <= now - 900000L) return false;
+    byte[] mine = new byte[32];
+    in.get(mine);
+    for (int i = 0; i < 32; i++)
+      if (mine[i] != digest[i]) return (mine[i] & 255) < (digest[i] & 255);
+    return false;
   }
 
   public void validate(byte[] pending, long now) {
