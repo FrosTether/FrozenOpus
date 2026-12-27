@@ -292,10 +292,18 @@ if "--leet" in sys.argv[2:]:
         if abi not in ("arm64-v8a", "x86_64"):
             raise RuntimeError("Unsupported explicit APK architecture")
         change("app/build.gradle.kts", "    defaultConfig {", '    defaultConfig {\n        ndk { abiFilters += "' + abi + '" }')
+    if os.environ.get("FROZENOPUS_COMPRESS_JNI") == "1":
+        # Smaller downloadable APK; Android extracts native libraries at install.
+        # Does not change crypto or claim smaller installed footprint.
+        change("app/build.gradle.kts", '        jniLibs.excludes += "**/libsignal_jni_testing.so"',
+               '        jniLibs.excludes += "**/libsignal_jni_testing.so"\n        jniLibs.useLegacyPackaging = true')
+
 
     for strings in (root / main / "res").glob("values*/strings.xml"):
         strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
-                                                       'name="app_launcher_name">FrozenOpus Leet<'))
+                                                       'name="app_launcher_name">FroZSine Messenger<')
+                           .replace('FrozenOpus is locked', 'FroZSine Messenger is locked')
+                           .replace('password to use FrozenOpus.', 'password to use FroZSine Messenger.'))
     change("app/build.gradle.kts", "isMinifyEnabled = true", "isMinifyEnabled = false")
     change("app/build.gradle.kts", "isShrinkResources = true", "isShrinkResources = false")
 
