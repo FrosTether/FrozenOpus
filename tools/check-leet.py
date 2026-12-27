@@ -23,17 +23,22 @@ assert 'check(transaction.checkMMS(message))' in (main / 'kotlin/WaveMms.kt').re
 assert ET.parse(main / 'AndroidManifest.xml').find('application').get(attr+'allowBackup') == 'false'
 print('Private composer, draft, background send and MMS guards present.')
 splash=(pkg / 'activities/SplashActivity.kt').read_text()
-assert 'Telephony.Sms.getDefaultSmsPackage(this) == packageName' in splash
+assert 'SmsStartActivity.isDefault(this)' in splash
 assert 'startActivity(Intent(this, org.smssecure.smssecure.drop.SmsStartActivity::class.java))' in splash
 wave=(main / 'java/org/smssecure/smssecure/drop/WaveActivity.java').read_text()
 assert 'if (!store.hasIdentity() && !createRequested)' in wave
 assert 'sms.setEnabled(false)' not in wave
 start=(main / 'java/org/smssecure/smssecure/drop/SmsStartActivity.java').read_text()
 assert 'createRequestRoleIntent' in start and 'DropStore' not in start
+assert 'roles.isRoleHeld(RoleManager.ROLE_SMS)' in start
 assert 'MainActivity.class' in start and 'MainActivity::class.java' in splash
-assert 'binding.frozenStart.setOnClickListener { showWave() }' in thread
+assert 'binding.frozenStart.setOnClickListener { chooseTransport() }' in thread
 assert 'binding.frozenStart.beVisibleIf(number != null && !secure)' in thread
 assert 'Intent.ACTION_CREATE_DOCUMENT' in wave and 'store.restoreIdentity(blob,pass)' in wave
 store=(main / 'java/org/smssecure/smssecure/drop/DropStore.java').read_text()
 assert 'Existing identity differs; never overwrite it' in store
 print('Optional SMS startup, explicit first identity creation and encrypted recovery gates present.')
+
+assert 'binding.frozenSend.setOnLongClickListener { chooseTransport(); true }' in thread
+assert 'binding.frozenPlain.performClick()' in thread
+assert 'WaveRoute.MESSAGE -> "Private attachment · Open to verify"' in (pkg/'adapters/BaseConversationsAdapter.kt').read_text()

@@ -2,7 +2,6 @@
 package org.smssecure.smssecure.drop;
 
 import android.content.Context;
-import android.provider.Telephony;
 import android.telephony.PhoneNumberUtils;
 import android.telephony.TelephonyManager;
 import android.telephony.SubscriptionManager;
@@ -36,7 +35,7 @@ public final class WaveTransport {
 
   static void queue(Context ctx, String who, int sim, String caption, byte[] payload) throws Exception {
     if (FrozenGate.needsUnlock() || who.isEmpty() || !who.equals(number(ctx, who))
-        || !ctx.getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(ctx)))
+        || !SmsStartActivity.isDefault(ctx))
       throw new SecurityException();
     boolean control = WaveRoute.control(caption);
     if (control) {

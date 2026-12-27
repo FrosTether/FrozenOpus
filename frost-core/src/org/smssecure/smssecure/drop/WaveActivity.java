@@ -22,7 +22,7 @@ import org.smssecure.smssecure.lock.*;
 /** Separate from Fossify's SMS draft, recipient and send paths. */
 public final class WaveActivity extends Activity {
   static final ExecutorService WORK = Executors.newSingleThreadExecutor();
-  private static final int PICK = 41, SMS_ROLE = 42, PICK_IDENTITY = 43, SAVE_IDENTITY = 44, ORANGE = 0xffff8730;
+  private static final int PICK = 41, SMS_ROLE = 42, PICK_IDENTITY = 43, SAVE_IDENTITY = 44, ORANGE = FrostUi.ACCENT;
   private Button request, timer, end, otr;
   private TextView mode;
   private int minutes;
@@ -38,7 +38,8 @@ public final class WaveActivity extends Activity {
       result.postDelayed(this, Math.min(left,1000));
     }
   };
-  private LinearLayout body;
+  private LinearLayout body, section, session;
+  private TextView title, subtitle, publicLabel;
   private TextView status, mine, contact, result;
   private EditText draft;
   private Button send, sms;
@@ -80,18 +81,28 @@ public final class WaveActivity extends Activity {
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     prefs = getSharedPreferences("wave-style", MODE_PRIVATE);
     ScrollView scroll = new ScrollView(this);
-    scroll.setBackgroundColor(Color.BLACK);
+    scroll.setBackgroundColor(FrostUi.BG);
     body = new LinearLayout(this);
     body.setOrientation(LinearLayout.VERTICAL);
-    body.setPadding(dp(20), dp(48), dp(20), dp(42));
+    body.setPadding(dp(24), dp(54), dp(24), dp(54));
+    section = body;
     body.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
     scroll.addView(body);
     setContentView(scroll);
-    if (standalone) {
-      sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
-      label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
-    }
-    label(standalone ? "FroZSine Messenger · Private" : "Secure session", 25, ORANGE);
+    FrostUi.mark(body);
+    label(standalone ? "FROZSINE   /   PRIVATE WAVE" : "FROZSINE   /   "+who, 12, ORANGE).setLetterSpacing(.09f);
+    title = label(standalone ? "Your identity" : "Private conversation", 29, FrostUi.TEXT);
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+    subtitle = label(standalone ? "Create a key on this phone or restore your .frostchain backup. You can use SMS without a key."
+        : "Create or restore your identity first. Send a signed 4-second Wave by MMS to start a private session. Carrier rates apply.",16,FrostUi.MUTED);
+    publicLabel = label("PUBLIC ADDRESS",12,ORANGE);
+    publicLabel.setLetterSpacing(.09f);
+    publicLabel.setVisibility(View.GONE);
+    mine = label("",15,FrostUi.TEXT);
+    mine.setTypeface(Typeface.MONOSPACE);
+    mine.setBackground(FrostUi.panel(this,FrostUi.PANEL,18));
+    mine.setPadding(dp(16),dp(16),dp(16),dp(16));
+    mine.setVisibility(View.GONE);
     createIdentity = button("Create local identity", v -> {
       if (!active || busy || FrozenGate.needsUnlock()) return;
       createRequested = true; identityChecked = false; resumeWork();
@@ -99,8 +110,16 @@ public final class WaveActivity extends Activity {
     createIdentity.setVisibility(View.GONE);
     restoreIdentity = button("Restore encrypted identity backup", v -> selectIdentity());
     backupIdentity = button("Back up local identity", v -> backupIdentity());
+    FrostUi.button(createIdentity,true);
+    restoreIdentity.setVisibility(View.GONE);
+    backupIdentity.setVisibility(View.GONE);
     backupIdentity.setEnabled(false);
-    label("Biometric/device unlock protects this phone. A separate recovery passphrase protects a portable backup.",13,Color.LTGRAY);
+    label("Your screen lock protects this device. A separate passphrase protects your backup.",14,FrostUi.MUTED);
+    session = new LinearLayout(this);
+    session.setOrientation(LinearLayout.VERTICAL);
+    session.setVisibility(View.GONE);
+    body.addView(session,-1,-2);
+    section = session;
 
     contact = label(who, 16, Color.WHITE);
     request = button("Request secure session", v -> startRequest());
@@ -126,6 +145,7 @@ public final class WaveActivity extends Activity {
     result = label("", 19, Color.WHITE);
     result.setSaveEnabled(false);
     draft = new EditText(this);
+    FrostUi.field(draft);
     draft.setHint("Private message");
     draft.setTextColor(Color.WHITE);
     draft.setHintTextColor(Color.LTGRAY);
@@ -134,14 +154,19 @@ public final class WaveActivity extends Activity {
         InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
     draft.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
-    body.addView(draft);
+    section.addView(draft);
     minutes = prefs.getInt("view-minutes", ViewTimer.DEFAULT);
     timer = button(timerText(), v -> chooseTime());
     send = button(standalone ? "Share encrypted .ice" : "Send encrypted MMS", v -> encrypt());
+    FrostUi.button(request,true);
+    FrostUi.button(send,true);
+    end.setTextColor(0xffffa299);
     showState(null,null,0);
     label("Opens once. Leaving clears the message early. Session keys expire 24 hours after the request. Ordinary SMS/MMS stays unencrypted.", 14, Color.LTGRAY);
-    label("Your public address", 18, ORANGE);
-    mine = label("Unlocking…", 15, Color.WHITE);
+    section = body;
+    if (standalone) {
+      sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
+    }
     button(standalone ? "Close" : "Back to SMS/MMS", v -> finish());
   }
 
@@ -164,21 +189,26 @@ public final class WaveActivity extends Activity {
     pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
     pass.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
     pass.setSaveEnabled(false);
-    pass.setHint("Recovery passphrase (15+ characters)");
+    pass.setHint("Recovery passphrase");
+    FrostUi.field(pass);
     input.addView(pass);
     EditText repeat = new EditText(this);
     repeat.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
     repeat.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
     repeat.setSaveEnabled(false);
+    FrostUi.field(repeat);
     if (!restoring) { repeat.setHint("Confirm recovery passphrase"); input.addView(repeat); }
     AlertDialog dialog = new AlertDialog.Builder(this)
         .setTitle(restoring ? "Restore FroZSine identity" : "Encrypt identity backup")
-        .setMessage(restoring ? "Only a FrozenOpus identity backup is supported. A different existing identity will never be overwritten."
-            : "Use a strong unique recovery passphrase. Keep it separate from the backup. This file contains your identity, not chat history or session keys.")
+        .setMessage(restoring ? "Enter the passphrase for this .frostchain file. Your existing identity stays protected."
+            : "Use 15–256 characters. Keep the passphrase separate from the file. Only your identity is backed up.")
         .setView(input).setNegativeButton("Cancel",null).setPositiveButton(restoring?"Restore":"Encrypt",null).create();
     dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     dialog.setOnDismissListener(d -> { pass.getText().clear(); repeat.getText().clear(); });
     dialog.show();
+    dialog.getWindow().setBackgroundDrawable(FrostUi.panel(this,FrostUi.BG,24));
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ORANGE);
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(FrostUi.MUTED);
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
       if (!active || busy || FrozenGate.needsUnlock()) { dialog.dismiss(); return; }
       if (pass.length()<15 || pass.length()>256) { pass.setError("Use 15–256 characters"); return; }
@@ -461,7 +491,7 @@ public final class WaveActivity extends Activity {
   }
 
   private boolean hasSmsRole() {
-    return getPackageName().equals(android.provider.Telephony.Sms.getDefaultSmsPackage(this));
+    return SmsStartActivity.isDefault(this);
   }
 
   private void requestSmsRole() {
@@ -636,7 +666,7 @@ public final class WaveActivity extends Activity {
           return () -> {
             identityChecked=true;
             createIdentity.setVisibility(View.VISIBLE);
-            mine.setText("No identity yet. Create one or restore your encrypted backup.");
+            restoreIdentity.setVisibility(View.VISIBLE);
             request.setEnabled(false);
             // SAF result may have arrived while the initial identity check ran.
             // Process it now; do not silently leave the chosen file queued.
@@ -654,6 +684,13 @@ public final class WaveActivity extends Activity {
             boolean required = chat != null && chat.requiresOtr();
             return () -> {
               mine.setText(code);
+              mine.setVisibility(View.VISIBLE);
+              publicLabel.setVisibility(View.VISIBLE);
+              title.setText(standalone ? "Your identity" : "Private conversation");
+              subtitle.setText("Compare the full safety code with your contact before accepting a session.");
+              restoreIdentity.setVisibility(View.GONE);
+              backupIdentity.setVisibility(View.VISIBLE);
+              session.setVisibility(View.VISIBLE);
               showState(saved,key,until);
               setMode(label,required);
               loaded = true;
@@ -715,7 +752,8 @@ public final class WaveActivity extends Activity {
     TextView v = new TextView(this);
     v.setText(title); v.setTextSize(size); v.setTextColor(color);
     v.setPadding(0, dp(10), 0, dp(6));
-    body.addView(v);
+    v.setLineSpacing(dp(2),1f);
+    section.addView(v);
     return v;
   }
   @Override protected void onDestroy() {
@@ -726,10 +764,10 @@ public final class WaveActivity extends Activity {
 
   private Button button(String title, View.OnClickListener click) {
     Button b = new Button(this);
-    b.setAllCaps(false); b.setText(title); b.setTextColor(Color.BLACK);
-    b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ORANGE));
+    b.setText(title);
+    FrostUi.button(b,false);
     b.setOnClickListener(click);
-    body.addView(b, -1, dp(52));
+    section.addView(b);
     return b;
   }
   private void note(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }

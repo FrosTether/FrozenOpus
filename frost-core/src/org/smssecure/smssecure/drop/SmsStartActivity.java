@@ -12,7 +12,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import org.smssecure.smssecure.lock.FrozenGate;
-import org.smssecure.smssecure.lock.FrozenLock;
+import android.content.Context;
 
 /** SMS onboarding is independent of the optional Wave key store. */
 public final class SmsStartActivity extends Activity {
@@ -24,23 +24,25 @@ public final class SmsStartActivity extends Activity {
         super.onCreate(state);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.BLACK);
+        scroll.setBackgroundColor(FrostUi.BG);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(26), dp(64), dp(26), dp(52));
         scroll.addView(box);
         setContentView(scroll);
-        text(box, "FroZSine Messenger", 16, FrozenLock.DEACON_ORANGE);
-        text(box, "Messages", 34, Color.WHITE);
-        text(box, "Choose FroZSine as your default SMS app to see your texts and send SMS and MMS. No account or Wave identity required.", 17, Color.LTGRAY);
+        FrostUi.mark(box);
+        text(box, "FroZSine Messenger", 15, FrostUi.ACCENT);
+        text(box, "Messages", 34, Color.WHITE).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        text(box, "Bring your texts into one inbox. Choose FroZSine as your default SMS app to get started.", 17, Color.LTGRAY);
         action(box, "Set as default SMS app", true, v -> chooseSms());
         status = text(box, "", 15, Color.LTGRAY);
         text(box, "Private conversations", 21, Color.WHITE);
-        text(box, "Open a one-to-one text and tap Start encrypted session to exchange Waves. Ordinary SMS and MMS are unencrypted.", 16, Color.LTGRAY);
+        text(box, "Open a one-to-one text and choose Start encrypted session from the SMS/MMS menu to exchange Waves. Ordinary SMS and MMS are unencrypted.", 16, Color.LTGRAY);
         action(box, "Private Wave and backups", false, v -> {
             if (!FrozenGate.needsUnlock()) startActivity(new Intent(this, WaveActivity.class));
         });
+        text(box, "Independent fork of Fossify Messages", 14, Color.LTGRAY);
     }
 
     private void chooseSms() {
@@ -63,9 +65,18 @@ public final class SmsStartActivity extends Activity {
         }
     }
 
+    public static boolean isDefault(Context c) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            RoleManager roles = c.getSystemService(RoleManager.class);
+            return roles != null && roles.isRoleAvailable(RoleManager.ROLE_SMS)
+                    && roles.isRoleHeld(RoleManager.ROLE_SMS);
+        }
+        return c.getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(c));
+    }
+
     private boolean openIfDefault() {
         if (opening || isFinishing() || FrozenGate.needsUnlock()) return false;
-        if (!getPackageName().equals(Telephony.Sms.getDefaultSmsPackage(this))) return false;
+        if (!isDefault(this)) return false;
         opening = true;
         startActivity(new Intent(this, org.fossify.messages.activities.MainActivity.class));
         finish();
@@ -74,7 +85,9 @@ public final class SmsStartActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        openIfDefault();
+        if (!openIfDefault()) status.postDelayed(() -> {
+            if (!isDestroyed() && hasWindowFocus()) openIfDefault();
+        }, 350);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -95,13 +108,9 @@ public final class SmsStartActivity extends Activity {
     }
     private void action(LinearLayout box, String title, boolean primary, View.OnClickListener listener) {
         Button b = new Button(this);
-        b.setAllCaps(false);
         b.setText(title);
-        b.setMinHeight(dp(56));
-        b.setTextColor(primary ? Color.BLACK : Color.WHITE);
-        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                primary ? FrozenLock.DEACON_ORANGE : 0xff242424));
+        FrostUi.button(b,primary);
         b.setOnClickListener(listener);
-        box.addView(b, -1, -2);
+        box.addView(b);
     }
 }

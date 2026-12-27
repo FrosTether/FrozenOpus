@@ -51,7 +51,8 @@
         privateRecipient = if (protect && number != plainOverride) number else null
         val secure = privateRecipient != null
         binding.frozenStart.beVisibleIf(number != null && !secure)
-        binding.frozenStart.text = if (protect) "Review secure session" else "Start encrypted session"
+        binding.frozenStart.text = "SMS/MMS · Unencrypted  ▾"
+        binding.frozenStatus.text = "Private only  ▾"
         binding.frozenBar.beVisibleIf(secure)
         if (!isRecycleBin && !isSpecialNumber()) binding.messageHolder.root.beVisibleIf(!secure && participants.isNotEmpty())
         if (number == null || !isActivityVisible || FrozenGate.needsUnlock()) return
@@ -67,9 +68,39 @@
         showWave(incoming)
     }
 
+    // Per-conversation transport picker. Choosing a transport never sends a draft.
+    private fun chooseTransport() {
+        val peer = waveNumber() ?: return
+        if (!isActivityVisible || FrozenGate.needsUnlock()) return
+        val hasProtection = WaveTransport.protectedThread(this, peer)
+        val isPrivate = privateRecipient == peer
+        val choices = when {
+            isPrivate -> arrayOf("Session and timer", "Use unencrypted SMS/MMS")
+            hasProtection -> arrayOf("Return to private composer", "Session and timer", "Keep using SMS/MMS")
+            else -> arrayOf("Start encrypted session", "Keep using SMS/MMS")
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (isPrivate) "Private messages only" else "SMS/MMS · Unencrypted")
+            .setItems(choices) { _, index ->
+                if (peer == waveNumber() && isActivityVisible && !FrozenGate.needsUnlock()) {
+                    when {
+                        isPrivate && index == 1 -> binding.frozenPlain.performClick()
+                        !isPrivate && hasProtection && index == 0 -> {
+                            plainOverride = null
+                            updateWaveComposer()
+                        }
+                        index == 0 || (hasProtection && index == 1) -> showWave()
+                        else -> Unit
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
     private fun bindWaveComposer() {
-        binding.frozenStart.setOnClickListener { showWave() }
-        binding.frozenStatus.setOnClickListener { showWave() }
+        binding.frozenStart.setOnClickListener { chooseTransport() }
+        binding.frozenStatus.setOnClickListener { chooseTransport() }
+        binding.frozenSend.setOnLongClickListener { chooseTransport(); true }
         binding.frozenPlain.setOnClickListener {
             val number = privateRecipient ?: return@setOnClickListener
             android.app.AlertDialog.Builder(this)

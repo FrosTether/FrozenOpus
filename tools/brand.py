@@ -157,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=34")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.10-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=35")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.11-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -227,7 +227,7 @@ change(thread, "            R.id.block_number -> blockNumber()", """            
 # Keep the original Messages inbox. No Wave identity is required to choose the SMS role.
 change(main + "kotlin/org/fossify/messages/activities/SplashActivity.kt",
        "        startActivity(Intent(this, MainActivity::class.java))",
-       """        if (android.provider.Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
+       """        if (org.smssecure.smssecure.drop.SmsStartActivity.isDefault(this)) {
             startActivity(Intent(this, MainActivity::class.java))
         } else {
             startActivity(Intent(this, org.smssecure.smssecure.drop.SmsStartActivity::class.java))
@@ -255,6 +255,10 @@ change(main + "kotlin/org/fossify/messages/activities/MainActivity.kt",
 # Install the private composer and MMS bridge for one-to-one threads.
 leet = Path(__file__).resolve().parent / "leet"
 shutil.copyfile(leet / "WaveMms.kt", root / main / "kotlin/WaveMms.kt")
+change(main + "AndroidManifest.xml", "    <queries>", """    <queries>
+        <intent>
+            <action android:name="android.provider.Telephony.SMS_DELIVER" />
+        </intent>""")
 change(main + "AndroidManifest.xml", 'android:allowBackup="true"', 'android:allowBackup="false"')
 layout = main + "res/layout/activity_thread.xml"
 change(layout, 'app:layout_constraintBottom_toTopOf="@id/message_holder"',
@@ -354,3 +358,13 @@ change(thread, "        participants.add(contact)\n        showSelectedContacts(
        "        participants.add(contact)\n        updateWaveComposer()\n        showSelectedContacts()")
 change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
        "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")
+
+# Inbox captions identify attachments, never prove sender authenticity.
+change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt",
+       "text = smsDraft ?: conversation.snippet", """text = smsDraft ?: when (conversation.snippet) {
+                    org.smssecure.smssecure.crypto.WaveRoute.REQUEST -> "Wave request · Review sender"
+                    org.smssecure.smssecure.crypto.WaveRoute.REPLY -> "Wave reply · Compare codes"
+                    org.smssecure.smssecure.crypto.WaveRoute.MESSAGE -> "Private attachment · Open to verify"
+                    org.smssecure.smssecure.crypto.WaveRoute.OTR -> "OTR setup · Open to verify"
+                    else -> conversation.snippet
+                }""")
