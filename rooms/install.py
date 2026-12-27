@@ -1,4 +1,4 @@
-"""Adds PIN rooms to the branded source. Run by tools/brand.py, after the Wave screen is in place.
+"""Adds PIN rooms to the branded source. Run by tools/brand.py, after the other screens are in place.
 
 Usage: install.py UPSTREAM_FOLDER [HOST:PORT,...]
 Release builds have rooms once RELEASE_NODES has an address. The second argument sets the nodes of debug builds.
@@ -47,7 +47,7 @@ change(main / "AndroidManifest.xml", "    </application>", """        <activity
     </application>""")
 change(main / "res/values/strings.xml", "</resources>", '    <string name="frozen_rooms">Rooms</string>\n</resources>')
 
-# In the inbox menu, and on the Wave screen for people who haven't made this their SMS app.
+# In the inbox menu, and on the first screen for people who haven't made this their SMS app.
 change(main / "res/menu/menu_main.xml", '    <item\n        android:id="@+id/frozen_wave"', """    <item
         android:id="@+id/frozen_rooms"
         android:title="@string/frozen_rooms"
@@ -59,11 +59,16 @@ change(activity, "                R.id.frozen_wave ->", """                R.id.
                 R.id.frozen_wave ->""")
 change(activity, "            findItem(R.id.show_recycle_bin).isVisible", """            findItem(R.id.frozen_rooms).isVisible = org.smssecure.smssecure.rooms.RoomsActivity.ready()
             findItem(R.id.show_recycle_bin).isVisible""")
-change(main / "java/org/smssecure/smssecure/drop/WaveActivity.java",
-       '      label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);\n',
-       """      if (org.smssecure.smssecure.rooms.RoomsActivity.ready())
-        button("Rooms", v -> startActivity(new Intent(this, org.smssecure.smssecure.rooms.RoomsActivity.class)));
-      label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
+change(main / "java/org/smssecure/smssecure/drop/SmsStartActivity.java",
+       '        text(box, "Independent fork of Fossify Messages", 14, Color.LTGRAY);\n',
+       """        if (org.smssecure.smssecure.rooms.RoomsActivity.ready()) {
+            text(box, "Chat rooms", 21, Color.WHITE);
+            text(box, "Make a room with a PIN and invite friends. Rooms use the internet, not SMS.", 16, Color.LTGRAY);
+            action(box, "Rooms", false, v -> {
+                if (!FrozenGate.needsUnlock()) startActivity(new Intent(this, org.smssecure.smssecure.rooms.RoomsActivity.class));
+            });
+        }
+        text(box, "Independent fork of Fossify Messages", 14, Color.LTGRAY);
 """)
 with (root / "app/proguard-rules.pro").open("a") as rules:
     rules.write("\n" + (here / "keep.pro").read_text())

@@ -4,6 +4,7 @@ package org.smssecure.smssecure.crypto;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.LongSupplier;
 
 /** Serialized by WaveActivity.WORK. Each operation uses a private libsignal snapshot.
  * Commit the updated snapshot before sending or displaying any result. */
@@ -13,6 +14,7 @@ public final class SecureChat {
   private final SignalChannel signal;
   private final String scope;
   private final long expires;
+  private final LongSupplier clock;
 
   private static final class Active {
     final LiveOtr otr;
@@ -26,16 +28,42 @@ public final class SecureChat {
   }
 
   public SecureChat(byte[] state, String scope, long expires) throws Exception {
+    this(state,scope,expires,System::currentTimeMillis);
+  }
+
+  // Deterministic time source is package-local for regression vectors only.
+  SecureChat(byte[] state, String scope, long expires, LongSupplier clock) throws Exception {
     this.scope = scope;
     this.expires = expires;
-    long now = System.currentTimeMillis();
+    this.clock = clock;
+    long now = clock.getAsLong();
     live.values().removeIf(s -> s.end <= now);
     if (expires <= now) throw new SecurityException();
     signal = SignalChannel.restore(state);
   }
 
   public static void forget(String scope) { live.remove(scope); }
-  public byte[] snapshot() throws Exception { return signal.save(); }
+
+  /** Check at each operation, including commit, not just when the snapshot is opened.
+   * A delayed worker or long cryptographic operation must not revive an expired session. */
+  private void requireCurrent() {
+    if (expires <= clock.getAsLong()) {
+      forget(scope);
+      throw new SecurityException("Session expired");
+    }
+  }
+
+  public byte[] snapshot() throws Exception {
+    requireCurrent();
+    byte[] saved = signal.save();
+    try {
+      requireCurrent();
+      return saved;
+    } catch (SecurityException expired) {
+      Arrays.fill(saved,(byte)0);
+      throw expired;
+    }
+  }
   public boolean requiresOtr() { return signal.requiresOtr(); }
 
   private LiveOtr current() {
@@ -44,6 +72,7 @@ public final class SecureChat {
   }
 
   public String status() {
+    if (expires <= clock.getAsLong()) { forget(scope); return "Session expired"; }
     if (!requiresOtr()) return "Signal ratchet";
     LiveOtr otr = current();
     if (otr == null) return "OTR interrupted · renew Wave";
@@ -80,21 +109,35 @@ public final class SecureChat {
     } finally { Arrays.fill(clear,(byte)0); }
   }
 
-  public byte[] beginOtr() throws Exception { return wrap(SETUP,create().start()); }
+  public byte[] beginOtr() throws Exception {
+    requireCurrent();
+    byte[] output = wrap(SETUP,create().start());
+    requireCurrent();
+    return output;
+  }
 
   public byte[] continueOtr(Ice control) throws Exception {
+    requireCurrent();
     String input = unwrap(control,SETUP);
     if (!requiresOtr() && !input.equals("?OTRv3?")) throw new SecurityException();
     String next = (requiresOtr() ? requireLive() : create()).step(input);
-    return next == null ? null : wrap(SETUP,next);
+    byte[] output = next == null ? null : wrap(SETUP,next);
+    requireCurrent();
+    return output;
   }
 
   public byte[] send(String text, int minutes) throws Exception {
+    requireCurrent();
     String body = ViewTimer.pack(text,minutes);
-    return requiresOtr() ? wrap(OTR,requireLive().send(body)) : wrap(TEXT,body);
+    byte[] output = requiresOtr() ? wrap(OTR,requireLive().send(body)) : wrap(TEXT,body);
+    requireCurrent();
+    return output;
   }
 
   public ViewTimer receive(Ice packet) throws Exception {
-    return new ViewTimer(requiresOtr() ? requireLive().open(unwrap(packet,OTR)) : unwrap(packet,TEXT));
+    requireCurrent();
+    ViewTimer result = new ViewTimer(requiresOtr() ? requireLive().open(unwrap(packet,OTR)) : unwrap(packet,TEXT));
+    requireCurrent();
+    return result;
   }
 }

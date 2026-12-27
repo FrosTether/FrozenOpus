@@ -87,8 +87,23 @@ def type_into(place, value):
     time.sleep(1)
 
 
+def unlock_phone():
+    """Setting a PIN can lock the emulator at once."""
+    for _ in range(10):
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        if not re.search(r"\bshowing=true", adb("shell", "dumpsys", "window", "policy")):
+            return
+        adb("shell", "wm", "dismiss-keyguard", check=False)
+        time.sleep(2)
+        adb("shell", "input", "text", PIN)
+        adb("shell", "input", "keyevent", "66")
+        time.sleep(2)
+    raise RuntimeError("The emulator stayed locked")
+
+
 def open_rooms(hidden=None):
     """From the launcher through the screen lock to Rooms, as a person does it."""
+    unlock_phone()
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     typed = 0
     for _ in range(60):
@@ -101,6 +116,8 @@ def open_rooms(hidden=None):
                 raise RuntimeError("The app opened without asking for the screen lock")
             tap(inside[0])
             return
+        if typed and any(n.get("package") == PACKAGE and n.get("scrollable") == "true" for n in shown):
+            adb("shell", "input", "swipe", "500", "1500", "500", "700", "400")
         # The question for the PIN belongs to the system, not to the app.
         if typed < 3 and any(n.get("password") == "true" and n.get("package") != PACKAGE for n in shown):
             adb("shell", "input", "text", PIN)
@@ -112,6 +129,7 @@ def open_rooms(hidden=None):
 
 def explain():
     """Where things were, to tell a missed tap from a message that got lost."""
+    print("Lock:", re.findall(r"\bshowing=\w+", adb("shell", "dumpsys", "window", "policy", check=False)))
     print("Keyboard:", re.findall(r"mInputShown=\w+", adb("shell", "dumpsys", "input_method", check=False)))
     for n in nodes():
         if words(n).strip() or field(n):
@@ -121,6 +139,7 @@ def explain():
 
 
 before = packages()
+adb("shell", "svc", "power", "stayon", "true")
 adb("shell", "locksettings", "set-pin", PIN)
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
 adb("shell", "settings", "put", "secure", "stylus_handwriting_enabled", "0")
@@ -163,7 +182,7 @@ try:
     adb("shell", "input", "keyevent", "4")
     wait_for(says("New room"), "Back did not return to the rooms list")
     adb("shell", "input", "keyevent", "4")
-    wait_for(named("Rooms"), "Back did not leave Rooms")
+    wait_for(says("not SMS"), "Back did not leave Rooms")
     if PACKAGE in adb("logcat", "-d", "-b", "crash", check=False):
         raise RuntimeError("The app crashed")
     print("A PIN room on the emulator worked over a real Qore node, both ways and after a restart.")

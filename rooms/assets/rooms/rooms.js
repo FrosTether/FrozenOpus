@@ -133,7 +133,7 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), 4500);
 }
-const invite = room => 'Join my room “' + room.name + '” in FrozenOpus. Open Rooms, tap Join room and use this code:\n' + room.code + '\nI’ll tell you the PIN separately.';
+const invite = room => 'Join my room “' + room.name + '” in FroZSine Messenger. Open Rooms, tap Join room and use this code:\n' + room.code + '\nI’ll tell you the PIN separately.';
 
 /** Rooms show who said what, so ask for a name before the first one. */
 function named(next) {
@@ -327,7 +327,7 @@ function openInvite(room) {
       } else send();
     });
   }, 'Invite');
-  const say = show('Invite by phone number', 'They need to have added their number in FrozenOpus. We check one number at a time and never upload your contacts.', number, go);
+  const say = show('Invite by phone number', 'They need to have added their number in FroZSine Messenger. We check one number at a time and never upload your contacts.', number, go);
   number.focus();
 }
 function openRemove(member, name) {

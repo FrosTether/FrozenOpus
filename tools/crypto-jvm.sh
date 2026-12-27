@@ -18,4 +18,5 @@ javac --release 17 -cp "$jar:build/classes" -d build/test \
   crypto-test/src/org/smssecure/smssecure/lock/FrozenGateVectors.java
 java -cp "$jar:build/classes:build/test" org.smssecure.smssecure.crypto.FrostCryptoVectors
 java -cp "build/classes:build/test" org.smssecure.smssecure.lock.FrozenGateVectors
+java -Xmx512m -cp "$jar:build/classes:build/test" org.smssecure.smssecure.crypto.IdentityBackupVectors
 java -Xmx512m -cp "$jar:build/classes:build/test" org.smssecure.smssecure.crypto.WaveVectors
