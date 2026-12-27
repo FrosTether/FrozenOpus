@@ -131,6 +131,7 @@ def explain():
     """Where things were, to tell a missed tap from a message that got lost."""
     print("Lock:", re.findall(r"\bshowing=\w+", adb("shell", "dumpsys", "window", "policy", check=False)))
     print("Keyboard:", re.findall(r"mInputShown=\w+", adb("shell", "dumpsys", "input_method", check=False)))
+    print("Internet:", re.findall(r"permission.INTERNET.*", adb("shell", "dumpsys", "package", PACKAGE, check=False)))
     for n in nodes():
         if words(n).strip() or field(n):
             print(n.get("package"), n.get("class"), n.get("bounds"), repr(n.get("text")), repr(n.get("content-desc")))
@@ -183,7 +184,7 @@ try:
     wait_for(says("New room"), "Back did not return to the rooms list")
     adb("shell", "input", "keyevent", "4")
     wait_for(says("not SMS"), "Back did not leave Rooms")
-    if PACKAGE in adb("logcat", "-d", "-b", "crash", check=False):
+    if "Process: " + PACKAGE in adb("logcat", "-d", "-b", "crash", check=False):
         raise RuntimeError("The app crashed")
     print("A PIN room on the emulator worked over a real Qore node, both ways and after a restart.")
 except BaseException:

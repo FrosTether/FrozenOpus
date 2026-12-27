@@ -44,4 +44,5 @@ If the owner leaves, the room goes on, but nobody can remove people or change th
 - Someone who leaves keeps the invite key until the owner next changes the PIN, so they could still read requests to join.
 - Messages come in while the Rooms screen is open. There are no notifications yet.
 - The files on the phone are encrypted with a keystore key that doesn't ask for the screen lock itself, unlike the Wave key. The app's unlock screen comes first.
+- Builds with rooms ask Android for internet access, which the SMS app alone doesn't need.
 - Nobody outside the project has reviewed this.

@@ -37,6 +37,9 @@ shutil.copytree(here / "assets", main / "assets", dirs_exist_ok=True)
 gradle = root / "app/build.gradle.kts"
 change(gradle, "    defaultConfig {\n", "    defaultConfig {\n        " + field(RELEASE_NODES))
 change(gradle, "        debug {\n", "        debug {\n            " + field(debug_nodes))
+# The SMS app itself never asks for the internet, so only builds with rooms do.
+if RELEASE_NODES or debug_nodes:
+    change(main / "AndroidManifest.xml", "    <queries>", '    <uses-permission android:name="android.permission.INTERNET" />\n\n    <queries>')
 change(main / "AndroidManifest.xml", "    </application>", """        <activity
             android:name="org.smssecure.smssecure.rooms.RoomsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
