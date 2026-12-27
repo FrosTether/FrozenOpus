@@ -91,7 +91,7 @@ public final class WaveActivity extends Activity {
       sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
       label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
     }
-    label(standalone ? "Frosted Messenger · Private" : "Secure session", 25, ORANGE);
+    label(standalone ? "FroZSine Messenger · Private" : "Secure session", 25, ORANGE);
     createIdentity = button("Create local identity", v -> {
       if (!active || busy || FrozenGate.needsUnlock()) return;
       createRequested = true; identityChecked = false; resumeWork();
@@ -173,7 +173,7 @@ public final class WaveActivity extends Activity {
     repeat.setSaveEnabled(false);
     if (!restoring) { repeat.setHint("Confirm recovery passphrase"); input.addView(repeat); }
     AlertDialog dialog = new AlertDialog.Builder(this)
-        .setTitle(restoring ? "Restore FrozenOpus identity" : "Encrypt identity backup")
+        .setTitle(restoring ? "Restore FroZSine identity" : "Encrypt identity backup")
         .setMessage(restoring ? "Only a FrozenOpus identity backup is supported. A different existing identity will never be overwritten."
             : "Use a strong unique recovery passphrase. Keep it separate from the backup. This file contains your identity, not chat history or session keys.")
         .setView(input).setNegativeButton("Cancel",null).setPositiveButton(restoring?"Restore":"Encrypt",null).create();
@@ -435,8 +435,8 @@ public final class WaveActivity extends Activity {
       Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
       if ("audio/wav".equals(mime)) {
-        send.putExtra(Intent.EXTRA_TEXT, "FrozenOpus secure session ❄ Save the original WAV, open FrozenOpus → Import wave or encrypted file, then compare safety codes. Get it at https://frosted.finux.tech/");
-        send.putExtra(Intent.EXTRA_SUBJECT, "FrozenOpus public wave");
+        send.putExtra(Intent.EXTRA_TEXT, "FroZSine Messenger secure session ❄ Save the original WAV, open FroZSine Messenger → Import wave or encrypted file, then compare safety codes. Get it at https://frosted.finux.tech/");
+        send.putExtra(Intent.EXTRA_SUBJECT, "FroZSine Messenger public wave");
       }
       send.setClipData(ClipData.newRawUri("FrozenOpus", uri));
       startActivity(Intent.createChooser(send, "Share original file"));
@@ -448,7 +448,7 @@ public final class WaveActivity extends Activity {
     super.onActivityResult(request, code, data);
     if (request == SMS_ROLE) {
       openInbox = hasSmsRole();
-      if (!openInbox) note("SMS unchanged. Select FrozenOpus under Android Settings → Apps → Default apps → SMS app.");
+      if (!openInbox) note("SMS unchanged. Select FroZSine Messenger under Android Settings → Apps → Default apps → SMS app.");
     }
     if (request == PICK_IDENTITY && code == RESULT_OK && data != null && data.getData()!=null
         && "content".equals(data.getData().getScheme())) backupInput=data.getData();

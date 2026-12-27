@@ -301,7 +301,9 @@ if "--leet" in sys.argv[2:]:
 
     for strings in (root / main / "res").glob("values*/strings.xml"):
         strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
-                                                       'name="app_launcher_name">FrozenOpus Leet<'))
+                                                       'name="app_launcher_name">FroZSine Messenger<')
+                           .replace('FrozenOpus is locked', 'FroZSine Messenger is locked')
+                           .replace('password to use FrozenOpus.', 'password to use FroZSine Messenger.'))
     change("app/build.gradle.kts", "isMinifyEnabled = true", "isMinifyEnabled = false")
     change("app/build.gradle.kts", "isShrinkResources = true", "isShrinkResources = false")
 

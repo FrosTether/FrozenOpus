@@ -1,7 +1,7 @@
 """Internal-only Android emulator UI exercise. Never run on a connected phone.
 Uses disposable PIN, identity and recovery passphrase on freshly created CI AVD.
 """
-import os, re, subprocess, time, xml.etree.ElementTree as ET
+import os, re, subprocess, time, sys, xml.etree.ElementTree as ET
 PACKAGE="tech.finux.frozenopus"
 PIN="284927"  # disposable emulator device credential, never a real user credential
 PASSPHRASE="testonly-recovery-identity-8492"
@@ -45,6 +45,13 @@ def tap(n):
     if len(p)!=4 or p[2]<=p[0] or p[3]<=p[1]:raise AssertionError("Invalid node bounds")
     shell("input","tap",str((p[0]+p[2])//2),str((p[1]+p[3])//2))
 def click(text,seconds=45):tap(wait_for(label(text),seconds))
+def click_action(text,seconds=45):
+    # A title can contain the action word ("Encrypt identity backup"); only
+    # tap an exact, enabled interactive control, not its dialog heading.
+    want=text.casefold()
+    tap(wait_for(lambda n:(n.get("text","").strip().casefold()==want or
+        n.get("content-desc","").strip().casefold()==want) and n.get("enabled")=="true"
+        and (n.get("clickable")=="true" or n.get("class")=="android.widget.Button"),seconds))
 def enter(text):shell("input","text",text)
 def launch():
     shell("monkey","-p",PACKAGE,"-c","android.intent.category.LAUNCHER","1")
@@ -55,7 +62,7 @@ def unlock():
     for _ in range(4):
         try:
             root=dump()
-            if find(root,label("Create local identity")) is not None or find(root,label("Back up local identity")) is not None:return
+            if any(find(root,label(x)) is not None for x in ("Create local identity","Back up local identity","Request secure session")):return
             n=find(root,lambda n:"use pin" in n.get("text","").casefold() or "use screen lock" in n.get("text","").casefold())
             if n is not None:tap(n);time.sleep(2)
             root=dump()
@@ -65,7 +72,7 @@ def unlock():
                 n=find(root,label("unlock"))
                 if n is not None:tap(n);time.sleep(2)
         except (ET.ParseError,subprocess.SubprocessError):pass
-    wait_for(label("Back up local identity"),30)
+    wait_for(lambda n:label("Back up local identity")(n) or label("Request secure session")(n),30)
 
 def sms_denied():
     roles=shell("dumpsys","role")
@@ -106,19 +113,31 @@ def set_fields(count):
 stop()
 shell("locksettings","set-pin",PIN)
 launch();time.sleep(3);unlock()
-click("Create local identity")
-time.sleep(5)
-first=identity()
-sms_denied()
+if len(sys.argv)==3 and sys.argv[1]=="--upgrade":
+    if not sys.argv[2].startswith("/tmp/leet33-"):
+        raise SystemExit("Expected CI-only signed upgrade APK")
+    first=identity()  # previous Leet32 auto-creates its own identity
+    sms_denied()
+    stop()
+    adb("install","-r",sys.argv[2],timeout=180)
+    launch();time.sleep(3);unlock()
+    assert identity()==first,"Existing Leet identity changed on signed in-place upgrade"
+    print("PASS genuine signed Leet32 to 33 in-place upgrade preserved public identity.",flush=True)
+else:
+    if len(sys.argv)!=1:raise SystemExit("Invalid smoke arguments")
+    click("Create local identity")
+    time.sleep(5)
+    first=identity()
+    sms_denied()
 stop();launch();time.sleep(3);unlock()
 assert identity()==first,"Identity changed after process restart"
-print("PASS Android credential gate, create identity with SMS denied, and same public identity after restart.",flush=True)
+print("PASS Android credential gate and same public identity after restart with SMS denied.",flush=True)
 # Test actual DocumentsUI encrypted export and restore on the disposable emulator.
-scroll_top();click("Back up local identity");set_fields(2);click("Encrypt")
+scroll_top();click("Back up local identity");set_fields(2);click_action("Encrypt")
 # Default DocumentsUI picker, navigate through standard Downloads if needed.
-click("Save",35)
+click_action("Save",45)
 time.sleep(4)
-files=shell("sh","-c","'find /sdcard/Download /sdcard/Documents -name FrozenOpus-identity.frostchain 2>/dev/null || true'").strip().splitlines()
+files=shell("find /sdcard/Download /sdcard/Documents -name FrozenOpus-identity.frostchain 2>/dev/null || true").strip().splitlines()
 if len(files)!=1:raise AssertionError("Expected exported backup in Downloads or Documents")
 n=int(shell("stat","-c","%s",files[0]).strip())
 assert n==84,"Unexpected encrypted backup size"
@@ -129,7 +148,7 @@ shell("pm","clear",PACKAGE)
 launch();time.sleep(3);unlock()
 click("Restore encrypted identity backup")
 click("FrozenOpus-identity.frostchain",40)
-set_fields(1);click("Restore")
+set_fields(1);click_action("Restore")
 time.sleep(5)
 assert identity()==first,"Restored public identity does not match backup"
 sms_denied()
