@@ -157,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=35")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.11-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=36")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.12-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -297,9 +297,11 @@ if "--leet" in sys.argv[2:]:
     # existing universal output by default until signed release is reviewed.
     abi = os.environ.get("FROZENOPUS_ABI", "")
     if abi:
-        if abi not in ("arm64-v8a", "x86_64"):
+        abis = abi.split(",")
+        if not set(abis) <= {"arm64-v8a", "armeabi-v7a", "x86_64"}:
             raise RuntimeError("Unsupported explicit APK architecture")
-        change("app/build.gradle.kts", "    defaultConfig {", '    defaultConfig {\n        ndk { abiFilters += "' + abi + '" }')
+        change("app/build.gradle.kts", "    defaultConfig {", "    defaultConfig {\n        ndk { abiFilters += listOf("
+               + ", ".join(f'"{name}"' for name in abis) + ") }")
     if os.environ.get("FROZENOPUS_COMPRESS_JNI") == "1":
         # Smaller downloadable APK; Android extracts native libraries at install.
         # Does not change crypto or claim smaller installed footprint.
@@ -312,8 +314,13 @@ if "--leet" in sys.argv[2:]:
                                                        'name="app_launcher_name">FroZSine Messenger<')
                            .replace('FrozenOpus is locked', 'FroZSine Messenger is locked')
                            .replace('password to use FrozenOpus.', 'password to use FroZSine Messenger.'))
-    change("app/build.gradle.kts", "isMinifyEnabled = true", "isMinifyEnabled = false")
-    change("app/build.gradle.kts", "isShrinkResources = true", "isShrinkResources = false")
+    # libsignal ships over 110 MB of debug symbols per architecture. Gradle strips them only when
+    # it is told which installed NDK to use.
+    change("app/build.gradle.kts", "    defaultConfig {", """    ndkVersion = File(System.getenv("ANDROID_NDK_HOME")
+        ?: error("Set ANDROID_NDK_HOME so libsignal can be stripped")).name
+    defaultConfig {""")
+    rules = root / "app/proguard-rules.pro"
+    rules.write_text(rules.read_text() + (leet / "keep.pro").read_text())
 
 # Decline implicit background sends to protected peers. A plaintext exception is
 # valid only in the interactive thread that the user explicitly switched to SMS.

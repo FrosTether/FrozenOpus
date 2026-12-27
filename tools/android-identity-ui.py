@@ -124,7 +124,7 @@ stop()
 shell("locksettings","set-pin",PIN)
 launch();time.sleep(3);unlock()
 if len(sys.argv)==3 and sys.argv[1]=="--upgrade":
-    if not sys.argv[2].startswith("/tmp/leet35-"):
+    if not sys.argv[2].startswith("/tmp/leet-"):
         raise SystemExit("Expected CI-only signed upgrade APK")
     first=identity()  # previous Leet32 auto-creates its own identity
     sms_denied()
@@ -132,7 +132,7 @@ if len(sys.argv)==3 and sys.argv[1]=="--upgrade":
     adb("install","-r",sys.argv[2],timeout=180)
     launch();time.sleep(3);unlock()
     assert identity()==first,"Existing Leet identity changed on signed in-place upgrade"
-    print("PASS genuine signed Leet32 to 35 in-place upgrade preserved public identity.",flush=True)
+    print("PASS genuine signed in-place upgrade from Leet32 preserved public identity.",flush=True)
 else:
     if len(sys.argv)!=1:raise SystemExit("Invalid smoke arguments")
     click("Create local identity")
@@ -141,6 +141,9 @@ else:
     sms_denied()
 stop();launch();time.sleep(3);unlock()
 assert identity()==first,"Identity changed after process restart"
+folder=shell("pm","path",PACKAGE).split("package:")[1].strip().rsplit("/",1)[0]
+# adb may not read the compiled-code folder, so du reports the APK and unpacked libraries only.
+print("Installed APK and libraries in MB:",shell("du -sm "+folder+" 2>/dev/null || true").split()[0],flush=True)
 print("PASS Android credential gate and same public identity after restart with SMS denied.",flush=True)
 # Test actual DocumentsUI encrypted export and restore on the disposable emulator.
 scroll_top();click("Back up local identity");set_fields(2);click_action("Encrypt")
