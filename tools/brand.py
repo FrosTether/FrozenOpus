@@ -157,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=37")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.13-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=38")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.14-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -376,3 +376,8 @@ change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt"
                     org.smssecure.smssecure.crypto.WaveRoute.OTR -> "OTR setup · Open to verify"
                     else -> conversation.snippet
                 }""")
+
+# PIN rooms, people and Spots over the Qore relay. --rooms-node=HOST:PORT uses another node, for tests.
+import subprocess
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "rooms/install.py"), str(root),
+                *(a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--rooms-node="))], check=True)

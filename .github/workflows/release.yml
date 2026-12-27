@@ -228,7 +228,9 @@ jobs:
           name=$(tar xzOf FrozenOpus-source.tar.gz tools/brand.py | sed -n 's/.*"VERSION_NAME=\([0-9.]*-leet\)".*/\1/p')
           test -n "$name"
           cat > notes.md <<'NOTES'
-          **Faster private chats.** The 4-second Wave is now sent as a real Opus file of about 70 KB, down from 768 KB. Once you have compared codes with a contact, new keys are exchanged by themselves when either of you opens the chat. A new contact or a changed identity still needs you to compare codes. Both phones need this build; for an older one, use "Share original Wave instead". Update over build 32 or later; your identity stays.
+          **Chat rooms with PINs.** Open Chat rooms from the first screen or the menu. Make a room, pick a PIN, and send the invite. Rooms need no phone number, account or SMS. You can also link your socials and share your own links as Spots. Update over build 32 or later; your identity stays.
+
+          New permission: internet access, used for rooms. SMS and MMS don't need it. Rooms go through one relay, so they stop while it is down. Messages in rooms are encrypted on the phone. The relay, and anyone watching the connection to it, can see which network addresses use it and when. Rooms receive messages only while they are open, and there are no notifications yet.
 
           Existing package tech.finux.frozenopus and Leet signing identity preserved.
           Obtainium source https://github.com/FrosTether/FrozenOpus (prereleases enabled, filter ^FrozenOpus-Leet-[0-9]+[.]apk$).
