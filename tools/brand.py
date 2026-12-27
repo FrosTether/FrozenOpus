@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import re
 import shutil
+import os
 
 root = Path(sys.argv[1])
 
@@ -156,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=32")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.8-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=33")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.9-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -284,6 +285,14 @@ change(thread, "            threadSendMessage.setOnLongClickListener {",
        "            threadSendMessage.setOnLongClickListener {\n                if (!allowPlainSend()) return@setOnLongClickListener true")
 # Release package is tech.finux.frozenopus, separate from historic ephemeral .debug builds.
 if "--leet" in sys.argv[2:]:
+    # Restrict only an explicit architecture-specific build. Keep main's
+    # existing universal output by default until signed release is reviewed.
+    abi = os.environ.get("FROZENOPUS_ABI", "")
+    if abi:
+        if abi not in ("arm64-v8a", "x86_64"):
+            raise RuntimeError("Unsupported explicit APK architecture")
+        change("app/build.gradle.kts", "    defaultConfig {", '    defaultConfig {\n        ndk { abiFilters += "' + abi + '" }')
+
     for strings in (root / main / "res").glob("values*/strings.xml"):
         strings.write_text(strings.read_text().replace('name="app_launcher_name">FrozenOpus<',
                                                        'name="app_launcher_name">FrozenOpus Leet<'))

@@ -1,0 +1,94 @@
+name: Frosted Messenger completion checks
+on:
+  push:
+    branches: ['dot/messenger-completion']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/dot/messenger-completion' && github.repository == 'FrosTether/FrozenOpus'
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: bash tools/crypto-jvm.sh
+      - run: bash tools/protocol-jvm.sh
+      - name: Materialize and validate exact Android source
+        env:
+          FROZENOPUS_ABI: ${{ matrix.abi }}
+        run: |
+          python3 tools/brand.py upstream --leet
+          python3 tools/check-leet.py upstream
+      - name: Compile unsigned architecture-specific release
+        run: cd upstream && bash gradlew --no-daemon assembleFossRelease
+      - name: Verify package, size and architecture without production key
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          apk=$(find upstream/app/build/outputs/apk/foss/release -name '*-unsigned.apk' -print -quit)
+          test -s "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/aapt" dump badging "$apk" > badging
+          grep -E "^package: name='tech.finux.frozenopus' versionCode='33'" badging
+          ! grep -q '^application-debuggable' badging
+          unzip -Z1 "$apk" > entries
+          grep -Fx "lib/$ABI/libsignal_jni.so" entries
+          if awk -F/ -v abi="$ABI" '$1=="lib" && $2!=abi{print; bad=1} END{exit bad?0:1}' entries; then
+            echo "Unexpected architecture in APK"; exit 1
+          fi
+          stat -c '%s byte APK' "$apk"
+          sha256sum "$apk"
+          # Internal emulator-only signature; never upload or distribute it.
+          if [[ "$ABI" == x86_64 ]]; then
+            keytool -genkeypair -alias disposable -keyalg RSA -keysize 2048 -validity 1 -keystore /tmp/emulator-only.jks -storepass android -keypass android -dname CN=Internal-only
+            "$tools/apksigner" sign --ks /tmp/emulator-only.jks --ks-key-alias disposable --ks-pass pass:android --out /tmp/internal-only.apk "$apk"
+            "$tools/apksigner" verify /tmp/internal-only.apk
+            rm -f /tmp/emulator-only.jks
+          fi
+      - name: Android 15 cold start with no SMS role
+        if: matrix.abi == 'x86_64'
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >sdk.log
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n check --path "$ANDROID_AVD_HOME/check.avd" -k 'system-images;android-35;google_apis;x86_64' --force
+          printf 'avd.ini.encoding=UTF-8\npath=%s/check.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/check.ini"
+          emulator -avd check -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 >emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true; rm -f /tmp/internal-only.apk' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done'
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb install /tmp/internal-only.apk
+          adb shell monkey -p tech.finux.frozenopus -c android.intent.category.LAUNCHER 1
+          sleep 6
+          adb shell dumpsys activity activities > activities
+          grep -E '(mResumedActivity|topResumedActivity).*FrozenGateActivity' activities || { adb logcat -b crash -d; exit 1; }
+          adb shell dumpsys role > roles
+          ! grep -A4 'android.app.role.SMS' roles | grep -q 'tech[.]finux[.]frozenopus'
+          adb shell dumpsys package tech.finux.frozenopus > pkg
+          ! grep -E 'android.permission.(READ_SMS|SEND_SMS): granted=true' pkg
+          adb logcat -b crash -d > crash
+          ! grep -qi 'FATAL EXCEPTION' crash
+          echo 'PASS internal-only emulator cold start at secure lock, no SMS role or SMS permissions.'

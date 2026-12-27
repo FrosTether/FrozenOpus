@@ -22,7 +22,7 @@ import org.smssecure.smssecure.lock.*;
 /** Separate from Fossify's SMS draft, recipient and send paths. */
 public final class WaveActivity extends Activity {
   static final ExecutorService WORK = Executors.newSingleThreadExecutor();
-  private static final int PICK = 41, SMS_ROLE = 42, ORANGE = 0xffff8730;
+  private static final int PICK = 41, SMS_ROLE = 42, PICK_IDENTITY = 43, SAVE_IDENTITY = 44, ORANGE = 0xffff8730;
   private Button request, timer, end, otr;
   private TextView mode;
   private int minutes;
@@ -56,6 +56,11 @@ public final class WaveActivity extends Activity {
   private SharedPreferences prefs;
   private String who;
   private boolean standalone;
+  private boolean createRequested, identityChecked;
+  private Button createIdentity, restoreIdentity, backupIdentity;
+  private Uri backupInput, backupOutput;
+  private byte[] pendingBackup;
+
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
@@ -86,7 +91,18 @@ public final class WaveActivity extends Activity {
       sms = button(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app", v -> requestSmsRole());
       label("Private wave exchange works without the SMS role.", 13, Color.LTGRAY);
     }
-    label("Secure session", 25, ORANGE);
+    label(standalone ? "Frosted Messenger · Private" : "Secure session", 25, ORANGE);
+    createIdentity = button("Create local identity", v -> {
+      if (!active || busy || FrozenGate.needsUnlock()) return;
+      createRequested = true; identityChecked = false; resumeWork();
+    });
+    createIdentity.setVisibility(View.GONE);
+    restoreIdentity = button("Restore encrypted identity backup", v -> selectIdentity());
+    backupIdentity = button("Back up local identity", v -> backupIdentity());
+    backupIdentity.setEnabled(false);
+    label("Biometric/device unlock protects this phone. A separate recovery passphrase protects a portable backup.",13,Color.LTGRAY);
+    if (sms != null) sms.setEnabled(false);
+
     contact = label(who, 16, Color.WHITE);
     request = button("Request secure session", v -> startRequest());
     label(standalone ? "Share the original 4-second WAV, then import the signed reply."
@@ -128,6 +144,122 @@ public final class WaveActivity extends Activity {
     label("Your public address", 18, ORANGE);
     mine = label("Unlocking…", 15, Color.WHITE);
     button(standalone ? "Close" : "Back to SMS/MMS", v -> finish());
+  }
+
+  private void selectIdentity() {
+    if (!active || busy || FrozenGate.needsUnlock()) return;
+    try {
+      startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream"), PICK_IDENTITY);
+    } catch (ActivityNotFoundException e) { note("No file picker available."); }
+  }
+
+  private interface PassAction { void accept(char[] pass); }
+
+  private void askRecovery(boolean restoring, PassAction action) {
+    if (!active || busy || FrozenGate.needsUnlock()) return;
+    LinearLayout input = new LinearLayout(this);
+    input.setOrientation(LinearLayout.VERTICAL);
+    input.setPadding(dp(20),0,dp(20),0);
+    EditText pass = new EditText(this);
+    pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    pass.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+    pass.setSaveEnabled(false);
+    pass.setHint("Recovery passphrase (15+ characters)");
+    input.addView(pass);
+    EditText repeat = new EditText(this);
+    repeat.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    repeat.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+    repeat.setSaveEnabled(false);
+    if (!restoring) { repeat.setHint("Confirm recovery passphrase"); input.addView(repeat); }
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle(restoring ? "Restore FrozenOpus identity" : "Encrypt identity backup")
+        .setMessage(restoring ? "Only a FrozenOpus identity backup is supported. A different existing identity will never be overwritten."
+            : "Use a strong unique recovery passphrase. Keep it separate from the backup. This file contains your identity, not chat history or session keys.")
+        .setView(input).setNegativeButton("Cancel",null).setPositiveButton(restoring?"Restore":"Encrypt",null).create();
+    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.setOnDismissListener(d -> { pass.getText().clear(); repeat.getText().clear(); });
+    dialog.show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      if (!active || busy || FrozenGate.needsUnlock()) { dialog.dismiss(); return; }
+      if (pass.length()<15 || pass.length()>256) { pass.setError("Use 15–256 characters"); return; }
+      char[] value = new char[pass.length()];
+      pass.getText().getChars(0,pass.length(),value,0);
+      if (!restoring) {
+        char[] confirmation=new char[repeat.length()];
+        repeat.getText().getChars(0,repeat.length(),confirmation,0);
+        boolean match=Arrays.equals(value,confirmation);
+        Arrays.fill(confirmation,'\0');
+        if(!match){ Arrays.fill(value,'\0'); repeat.setError("Passphrases differ"); return; }
+      }
+      dialog.dismiss(); action.accept(value);
+    });
+  }
+
+  private void backupIdentity() {
+    if(!loaded || busy || !active || FrozenGate.needsUnlock()) return;
+    askRecovery(false, pass -> work(() -> {
+      byte[] encrypted;
+      try { encrypted=store.backupIdentity(pass); }
+      finally { Arrays.fill(pass,'\0'); }
+      return () -> {
+        if (pendingBackup != null) Arrays.fill(pendingBackup,(byte)0);
+        pendingBackup=encrypted;
+        try {
+          startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+              .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+              .putExtra(Intent.EXTRA_TITLE,"FrozenOpus-identity.frostchain"),SAVE_IDENTITY);
+        } catch (ActivityNotFoundException e) {
+          Arrays.fill(pendingBackup,(byte)0);pendingBackup=null;note("No backup file picker available.");
+        }
+      };
+    }));
+  }
+
+  private void restoreFrom(Uri uri) {
+    askRecovery(true,pass -> work(() -> {
+      try {
+        byte[] blob;
+        try(InputStream in=getContentResolver().openInputStream(uri)) {
+          if(in==null)throw new IOException();
+          ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] chunk=new byte[256];int n;
+          while((n=in.read(chunk))!=-1) {
+            if(n==0 || out.size()+n>IdentityBackup.SIZE)throw new IOException();
+            out.write(chunk,0,n);
+          }
+          blob=out.toByteArray();
+        }
+        try {
+          if (store == null) store = new DropStore(this,standalone?"offline":"sms:"+who);
+          store.restoreIdentity(blob,pass);
+        } finally { Arrays.fill(blob,(byte)0); }
+        return () -> {
+          loaded=false;identityChecked=false;createRequested=false;
+          note("Identity restored. Compare the public address.");
+          resumeWork();
+        };
+      } catch (Exception e) {
+        return () -> note("Restore refused. Check the recovery passphrase and backup. Existing identity was preserved.");
+      } finally { Arrays.fill(pass,'\0'); }
+    }));
+  }
+
+  private void saveBackup(Uri uri,byte[] encrypted) {
+    work(() -> {
+      try {
+        try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
+          if(out==null)throw new IOException();out.write(encrypted);out.flush();
+        }
+        ByteArrayOutputStream check=new ByteArrayOutputStream();
+        try(InputStream in=getContentResolver().openInputStream(uri)){
+          if(in==null)throw new IOException();byte[] chunk=new byte[256];int n;
+          while((n=in.read(chunk))!=-1){if(n==0||check.size()+n>IdentityBackup.SIZE)throw new IOException();check.write(chunk,0,n);}
+        }
+        if(!Arrays.equals(encrypted,check.toByteArray()))throw new IOException("readback mismatch");
+        return () -> note("Encrypted identity backup saved and read back successfully.");
+      } catch(Exception e) {return () -> note("Could not verify the saved backup. Try another location.");}
+      finally {Arrays.fill(encrypted,(byte)0);}
+    });
   }
 
   private void clearMessage() {
@@ -316,6 +448,13 @@ public final class WaveActivity extends Activity {
       openInbox = hasSmsRole();
       if (!openInbox) note("SMS unchanged. Select FrozenOpus under Android Settings → Apps → Default apps → SMS app.");
     }
+    if (request == PICK_IDENTITY && code == RESULT_OK && data != null && data.getData()!=null
+        && "content".equals(data.getData().getScheme())) backupInput=data.getData();
+    if (request == SAVE_IDENTITY) {
+      if(code==RESULT_OK && data!=null && data.getData()!=null && "content".equals(data.getData().getScheme()))
+        backupOutput=data.getData();
+      else if(pendingBackup!=null) {Arrays.fill(pendingBackup,(byte)0);pendingBackup=null;}
+    }
     if (request == PICK && code == RESULT_OK && data != null && data.getData() != null
         && "content".equals(data.getData().getScheme())) picked = data.getData();
   }
@@ -483,9 +622,21 @@ public final class WaveActivity extends Activity {
     }
     if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); }
     if (busy || !active || isFinishing()) return;
-    if (!loaded) {
+    if(backupInput!=null){Uri uri=backupInput;backupInput=null;restoreFrom(uri);return;}
+    if(backupOutput!=null && pendingBackup!=null){
+      Uri uri=backupOutput; byte[] bytes=pendingBackup;backupOutput=null;pendingBackup=null;saveBackup(uri,bytes);return;
+    }
+    if (!loaded && (!identityChecked || createRequested)) {
       work(() -> {
         store = new DropStore(this, standalone ? "offline" : "sms:" + who);
+        if (!store.hasIdentity() && !createRequested) {
+          return () -> {
+            identityChecked=true;
+            createIdentity.setVisibility(View.VISIBLE);
+            mine.setText("No identity yet. Create one or restore your encrypted backup.");
+            request.setEnabled(false);
+          };
+        }
         try (FrostDrop me = store.unlock()) {
           FrostAudio.Address saved = store.peer();
           String code = me.self.fotrId() + "\n" + FrostDrop.safety(me.self);
@@ -500,12 +651,18 @@ public final class WaveActivity extends Activity {
               showState(saved,key,until);
               setMode(label,required);
               loaded = true;
+              identityChecked=true;
+              createRequested=false;
+              createIdentity.setVisibility(View.GONE);
+              backupIdentity.setEnabled(true);
+              request.setEnabled(true);
+              if(sms!=null)sms.setEnabled(true);
               resumeWork();
             };
           }
         }
       });
-    } else if (picked != null) {
+    } else if (loaded && picked != null) {
       Uri uri = picked;
       picked = null;
       String expected = caption;
@@ -558,6 +715,7 @@ public final class WaveActivity extends Activity {
   }
   @Override protected void onDestroy() {
     if (body != null) body.removeCallbacks(expiry);
+    if (pendingBackup != null) { Arrays.fill(pendingBackup,(byte)0); pendingBackup=null; }
     super.onDestroy();
   }
 
