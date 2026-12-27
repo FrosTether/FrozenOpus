@@ -150,7 +150,7 @@ public final class WaveActivity extends Activity {
     if (!active || busy || FrozenGate.needsUnlock()) return;
     try {
       startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-          .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream"), PICK_IDENTITY);
+          .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_IDENTITY);
     } catch (ActivityNotFoundException e) { note("No file picker available."); }
   }
 
@@ -238,6 +238,8 @@ public final class WaveActivity extends Activity {
           note("Identity restored. Compare the public address.");
           resumeWork();
         };
+      } catch (UserNotAuthenticatedException e) {
+        throw e;
       } catch (Exception e) {
         return () -> note("Restore refused. Check the recovery passphrase and backup. Existing identity was preserved.");
       } finally { Arrays.fill(pass,'\0'); }

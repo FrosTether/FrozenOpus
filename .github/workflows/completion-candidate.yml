@@ -33,6 +33,7 @@ jobs:
       - name: Materialize and validate exact Android source
         env:
           FROZENOPUS_ABI: ${{ matrix.abi }}
+          FROZENOPUS_COMPRESS_JNI: "1"
         run: |
           python3 tools/brand.py upstream --leet
           python3 tools/check-leet.py upstream
@@ -55,6 +56,13 @@ jobs:
             echo "Unexpected architecture in APK"; exit 1
           fi
           stat -c '%s byte APK' "$apk"
+          python3 - "$apk" "$ABI" <<'PYCODE'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              native=z.getinfo("lib/"+sys.argv[2]+"/libsignal_jni.so")
+              print("Signal JNI bytes on disk and in APK:",native.file_size,native.compress_size)
+              assert native.compress_type == zipfile.ZIP_DEFLATED
+          PYCODE
           sha256sum "$apk"
           # Internal emulator-only signature; never upload or distribute it.
           if [[ "$ABI" == x86_64 ]]; then
@@ -92,3 +100,4 @@ jobs:
           adb logcat -b crash -d > crash
           ! grep -qi 'FATAL EXCEPTION' crash
           echo 'PASS internal-only emulator cold start at secure lock, no SMS role or SMS permissions.'
+          python3 tools/android-identity-ui.py
