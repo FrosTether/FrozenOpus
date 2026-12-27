@@ -7,6 +7,7 @@ public final class WaveRoute {
   public static final String REPLY = "FrozenOpus - secure reply";
   public static final String MESSAGE = "FrozenOpus - encrypted message";
   public static final String OTR = "FrozenOpus - OTR setup";
+  public static final String CLOSE = "FrozenOpus - session closed";
   private WaveRoute() {}
 
   public static boolean control(String caption) {

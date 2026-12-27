@@ -14,7 +14,7 @@ import org.smssecure.smssecure.lock.FrozenGate;
 
 /** No SMS fallback. Only original signed Wave bytes or already sealed ICE enter the MMS stack. */
 public final class WaveTransport {
-  public static final int FAILED = 0, SENT = 1, REQUESTED = 2, WAITING = 3;
+  public static final int FAILED = 0, SENT = 1, REQUESTED = 2, WAITING = 3, OPEN_FIRST = 4;
   private WaveTransport() {}
 
   public static String number(Context context, String raw) {
@@ -89,14 +89,24 @@ public final class WaveTransport {
     else WaveMms.submit(ctx.getApplicationContext(),who,id,caption,codec(ctx).pack(payload),"FrozenWave.opus","audio/ogg");
   }
 
+  /** Sends the signed end of a session whose keys are already gone. It says nothing private, so no unlock is needed. */
+  static void close(Context ctx, String who, int sim, byte[] closing) throws Exception {
+    if (who.isEmpty() || !who.equals(number(ctx,who)) || !SmsStartActivity.isDefault(ctx)) throw new SecurityException();
+    codec(ctx).unpack(closing);
+    int id = sim >= 0 ? sim : SubscriptionManager.getDefaultSmsSubscriptionId();
+    WaveMms.submit(ctx.getApplicationContext(),who,id,WaveRoute.CLOSE,closing,"destroy.wav.opus","audio/ogg");
+  }
+
   public static void encrypt(Context context, String who, int sim, String text, Consumer<Integer> callback) {
     Context app = context.getApplicationContext();
     WaveActivity.WORK.execute(() -> {
       int outcome = FAILED;
       try {
         DropStore store = new DropStore(app,"sms:" + who);
+        WaveQuiet.sweep(app);
         try (DropStore.Session session = store.session()) {
           if (session != null && session.remote == null) outcome = WAITING;
+          else if (session != null && WaveQuiet.closed(app,store.pin)) outcome = OPEN_FIRST;
           else if (session == null) {
             // Known contact without keys: ask for new ones. The draft stays put and is never sent as SMS.
             if (store.peer() == null || !store.hasIdentity()) throw new SecurityException();
@@ -110,6 +120,7 @@ public final class WaveTransport {
           byte[] envelope = session.encrypt(text,minutes);
           if (session.end <= System.currentTimeMillis()) throw new SecurityException();
           queue(app,who,sim,WaveRoute.MESSAGE,envelope);
+          WaveQuiet.sent(app,store.pin);
           outcome = SENT;
           }
         }

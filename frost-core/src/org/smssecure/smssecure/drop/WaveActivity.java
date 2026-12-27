@@ -23,7 +23,7 @@ import org.smssecure.smssecure.lock.*;
 public final class WaveActivity extends Activity {
   static final ExecutorService WORK = Executors.newSingleThreadExecutor();
   private static final int PICK = 41, SMS_ROLE = 42, PICK_IDENTITY = 43, SAVE_IDENTITY = 44, ORANGE = FrostUi.ACCENT;
-  private Button request, timer, end, otr;
+  private Button request, timer, end, otr, quiet;
   private TextView mode;
   private int minutes;
   private long deadline, sessionEnd;
@@ -157,6 +157,13 @@ public final class WaveActivity extends Activity {
     section.addView(draft);
     minutes = prefs.getInt("view-minutes", ViewTimer.DEFAULT);
     timer = button(timerText(), v -> chooseTime());
+    if (!standalone) {
+      quiet = button(quietText(), v -> chooseTime("Destroy keys when quiet for",WaveQuiet.minutes(this),24,n -> {
+        WaveQuiet.setMinutes(this,n);
+        quiet.setText(quietText());
+      }));
+      label("When nobody writes for this long, both phones destroy this chat's keys, even with the app closed. One closing Wave goes out by MMS. The next message waits for new keys. Unopened messages keep their keys for up to 24 hours.",14,Color.LTGRAY);
+    }
     send = button(standalone ? "Share encrypted .ice" : "Send encrypted MMS", v -> encrypt());
     FrostUi.button(request,true);
     FrostUi.button(send,true);
@@ -299,34 +306,45 @@ public final class WaveActivity extends Activity {
     result.setText("");
   }
 
+  private String quietText() {
+    int n = WaveQuiet.minutes(this);
+    return "Destroy keys when quiet for · " + n/60 + " h " + n%60 + " min";
+  }
+
   private String timerText() { return "After opening · " + minutes/60 + " h " + minutes%60 + " min"; }
 
   private void chooseTime() {
+    chooseTime("Clear after opening",minutes,34,n -> {
+      minutes = n;
+      prefs.edit().putInt("view-minutes",minutes).apply();
+      timer.setText(timerText());
+    });
+  }
+
+  private void chooseTime(String title, int start, int maxHours, java.util.function.IntConsumer save) {
     LinearLayout row = new LinearLayout(this);
     row.setGravity(Gravity.CENTER);
     NumberPicker hours = new NumberPicker(this), part = new NumberPicker(this);
-    hours.setMaxValue(34);
-    hours.setValue(minutes / 60);
+    hours.setMaxValue(maxHours);
+    hours.setValue(start / 60);
     hours.setFormatter(i -> i + " h");
     part.setFormatter(i -> i*5 + " min");
     Runnable adjust = () -> {
       part.setMinValue(hours.getValue() == 0 ? 1 : 0);
-      part.setMaxValue(hours.getValue() == 34 ? 0 : 11);
+      part.setMaxValue(hours.getValue() == maxHours ? 0 : 11);
       part.setWrapSelectorWheel(false);
     };
     adjust.run();
-    part.setValue(minutes % 60 / 5);
+    part.setValue(start % 60 / 5);
     hours.setOnValueChangedListener((v,old,next) -> adjust.run());
     for (NumberPicker picker : new NumberPicker[]{hours,part}) {
       picker.setWrapSelectorWheel(false);
       picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
       row.addView(picker,dp(110),dp(160));
     }
-    new AlertDialog.Builder(this).setTitle("Clear after opening").setView(row)
+    new AlertDialog.Builder(this).setTitle(title).setView(row)
       .setPositiveButton("Set", (d,w) -> {
-        minutes = hours.getValue()*60 + part.getValue()*5;
-        prefs.edit().putInt("view-minutes",minutes).apply();
-        timer.setText(timerText());
+        save.accept(hours.getValue()*60 + part.getValue()*5);
       }).setNegativeButton("Cancel",null).show();
   }
 
@@ -361,9 +379,9 @@ public final class WaveActivity extends Activity {
 
   private void endSession() {
     new AlertDialog.Builder(this).setTitle("End secure session?")
-      .setMessage("This deletes the temporary keys on this device. Unopened files will become unreadable.")
+      .setMessage("This deletes the temporary keys on this device" + (standalone ? "." : " and tells the other phone by MMS.") + " Unopened files will become unreadable.")
       .setPositiveButton("End", (d,w) -> work(() -> {
-        store.end();
+        if (standalone) store.end(); else WaveQuiet.end(getApplicationContext(),store.pin,store);
         return () -> showState(peer,null,0);
       })).setNegativeButton("Cancel",null).show();
   }
@@ -376,10 +394,13 @@ public final class WaveActivity extends Activity {
     work(() -> {
       try (DropStore.Session session = store.session()) {
         if (session == null || !DropStore.same(target,session.remote)) throw new SecurityException();
+        if (!standalone && WaveQuiet.closed(this,store.pin))
+          return () -> note("This session was closed. Open the messages waiting in the thread, then renew.");
         byte[] envelope = session.encrypt(text,lifetime);
         if (!standalone) {
           if (session.end <= System.currentTimeMillis()) throw new SecurityException();
           WaveTransport.queue(this,who,sim,WaveRoute.MESSAGE,envelope);
+          WaveQuiet.sent(getApplicationContext(),store.pin);
           return () -> {
             if (draft.getText().toString().equals(text)) draft.setText("");
             note("Encrypted MMS submitted");
@@ -417,6 +438,7 @@ public final class WaveActivity extends Activity {
               else {
                 if (s.end <= System.currentTimeMillis()) throw new SecurityException();
                 WaveTransport.queue(this,who,sim,WaveRoute.OTR,packet);
+                WaveQuiet.sent(getApplicationContext(),store.pin);
               }
             }
             File reply = file;
@@ -532,9 +554,18 @@ public final class WaveActivity extends Activity {
         if (!standalone && DropStore.same(old,wave.sender)
             && wave.yieldsTo(session == null ? null : session.pending,now))
           return () -> note("You both asked at once. Your request is being used. Waiting for the reply.");
-        return () -> confirm(old,wave,original);
+        int unopened = standalone || wave.reply ? 0 : WaveQuiet.unopened(this,store.pin);
+        return () -> {
+          if (unopened == 0) { confirm(old,wave,original); return; }
+          new AlertDialog.Builder(this).setTitle("Unopened private messages")
+              .setMessage("New keys make the messages you haven't opened unreadable. Open them first?")
+              .setPositiveButton("Open them first",(d,w) -> finish())
+              .setNegativeButton("Use new keys",(d,w) -> confirm(old,wave,original)).show();
+        };
       }
       Ice ice = Ice.parse(file,false);
+      if (session == null && old != null && ice.kind == Ice.MESSAGE)
+        return () -> note("The keys for this message were already destroyed. Ask them to send it again.");
       if (session == null || remote == null ||
           !DropStore.same(remote,session.remote) || !DropStore.same(old,peer)) throw new SecurityException();
       if (ice.kind == Ice.CONTROL) {
@@ -547,6 +578,7 @@ public final class WaveActivity extends Activity {
         SecureChat chat = session.chat();
         ViewTimer message = chat.receive(ice);
         session.commit(chat);
+        if (!standalone) WaveQuiet.opened(getApplicationContext(),store.pin,store);
         return () -> {
           clearMessage();
           result.setText(message.text);
@@ -593,7 +625,9 @@ public final class WaveActivity extends Activity {
               wave.consume(pending,System.currentTimeMillis(),store);
               if (!wave.reply) store.end();
               store.verify(old,wave.sender);
+              byte[] closing = standalone ? null : WaveTransport.codec(this).pack(me.closing(temp,wave,now));
               store.saveSession(signal.save(),wave,false);
+              if (closing != null) WaveQuiet.start(getApplicationContext(),store.pin,who,sim,wave,closing);
               return () -> {
                 showState(wave.sender,wave.session,wave.expires);
                 if (reply != null) deliverWave(reply,WaveRoute.REPLY,original);

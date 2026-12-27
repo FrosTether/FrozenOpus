@@ -10,6 +10,7 @@ import java.security.SecureRandom;
 public final class WaveHandshake {
   private static final int MAGIC = 0x46534832; // FSH2
   private static final int SIZE = 4 + 1 + 8 + 8 + 32 + FrostAudio.ADDRESS_LENGTH;
+  private static final int CLOSE = 3;
   public final FrostAudio.Address sender, session;
   public final boolean reply;
   public final long expires;
@@ -38,7 +39,17 @@ public final class WaveHandshake {
       if (request.reply || request.expires <= now) throw new SecurityException();
       ref = request.digest;
     }
-    return ByteBuffer.allocate(SIZE+4+protocol.length).putInt(MAGIC).put((byte)(request == null ? 1 : 2))
+    return pack(request == null ? 1 : 2, now, end, ref, session, protocol);
+  }
+
+  /** Ends exactly the session that this exchange made. It is no use for any other. */
+  byte[] closing(long now, FrostAudio.Address session) {
+    if (expires <= now) throw new SecurityException();
+    return pack(CLOSE, now, expires, exchange(), session, new byte[0]);
+  }
+
+  private static byte[] pack(int kind, long now, long end, byte[] ref, FrostAudio.Address session, byte[] protocol) {
+    return ByteBuffer.allocate(SIZE+4+protocol.length).putInt(MAGIC).put((byte)kind)
         .putLong(now).putLong(end).put(ref).put(session.encode()).putInt(protocol.length).put(protocol).array();
   }
 
@@ -65,14 +76,26 @@ public final class WaveHandshake {
     return bits(wave,0,SIZE+4+length);
   }
 
-  public static WaveHandshake parse(byte[] wave, long now) throws Exception {
+  /** The request's digest, which both phones know once a session exists. */
+  public byte[] exchange() { return (reply ? reference : digest).clone(); }
+
+  public static WaveHandshake parse(byte[] wave, long now) throws Exception { return parse(wave, now, false); }
+
+  /** Returns who signed the end of this exchange's session. The caller must compare it with the contact. */
+  public static FrostAudio.Address verifyClose(byte[] wave, byte[] exchange, long now) throws Exception {
+    WaveHandshake close = parse(wave, now, true);
+    if (exchange.length != 32 || !MessageDigest.isEqual(close.reference, exchange)) throw new SecurityException();
+    return close.sender;
+  }
+
+  private static WaveHandshake parse(byte[] wave, long now, boolean close) throws Exception {
     if (wave.length != 44 + 4 * FrostWave.RATE * 4) throw new SecurityException();
     FrostAudio.Address sender = FrostWave.verify(wave);
     ByteBuffer in = ByteBuffer.wrap(extract(wave));
     if (in.getInt() != MAGIC) throw new SecurityException();
     int kind = in.get();
     long time = in.getLong(), end = in.getLong();
-    if ((kind != 1 && kind != 2) || time <= now - FrostDrop.DAY || time > now + 60000L
+    if ((close ? kind != CLOSE : kind != 1 && kind != 2) || time <= now - FrostDrop.DAY || time > now + 60000L
         || end <= now || end <= time || end > time + FrostDrop.DAY
         || (kind == 1 && (end - time) % 300000L != 0))
       throw new SecurityException();

@@ -228,9 +228,9 @@ jobs:
           name=$(tar xzOf FrozenOpus-source.tar.gz tools/brand.py | sed -n 's/.*"VERSION_NAME=\([0-9.]*-leet\)".*/\1/p')
           test -n "$name"
           cat > notes.md <<'NOTES'
-          **Chat rooms with PINs.** Open Chat rooms from the first screen or the menu. Make a room, pick a PIN, and send the invite. Rooms need no phone number, account or SMS. You can also link your socials and share your own links as Spots. Update over build 32 or later; your identity stays.
+          **Keys that don't stay around.** When nobody writes in a private chat for 15 minutes, both phones destroy its keys, also while the app is closed. One signed closing Wave (destroy.wav.opus) goes out by MMS. Your next message waits for new keys and never goes out as plain SMS. Change the time under Session and timer, from 5 minutes to 24 hours. Messages you haven't opened keep their keys for up to 24 hours, so they stay readable. Deleting keys can't remove copies or screenshots. Update over build 32 or later; your identity stays.
 
-          New permission: internet access, used for rooms. SMS and MMS don't need it. Rooms go through one relay, so they stop while it is down. Messages in rooms are encrypted on the phone. The relay, and anyone watching the connection to it, can see which network addresses use it and when. Rooms receive messages only while they are open, and there are no notifications yet.
+          Chat rooms use the internet permission; SMS and MMS don't need it.
 
           Existing package tech.finux.frozenopus and Leet signing identity preserved.
           Obtainium source https://github.com/FrosTether/FrozenOpus (prereleases enabled, filter ^FrozenOpus-Leet-[0-9]+[.]apk$).
