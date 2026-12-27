@@ -101,7 +101,6 @@ public final class WaveActivity extends Activity {
     backupIdentity = button("Back up local identity", v -> backupIdentity());
     backupIdentity.setEnabled(false);
     label("Biometric/device unlock protects this phone. A separate recovery passphrase protects a portable backup.",13,Color.LTGRAY);
-    if (sms != null) sms.setEnabled(false);
 
     contact = label(who, 16, Color.WHITE);
     request = button("Request secure session", v -> startRequest());
@@ -619,7 +618,9 @@ public final class WaveActivity extends Activity {
     if (sms != null) sms.setText(hasSmsRole() ? "Open SMS/MMS inbox" : "Set as default SMS app");
     if (openInbox && hasSmsRole()) {
       openInbox = false;
-      startActivity(new Intent().setClassName(this, "org.fossify.messages.activities.MainActivity"));
+      startActivity(new Intent(this, org.fossify.messages.activities.MainActivity.class)
+          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+      finish();
       return;
     }
     if (waiting != null) { Runnable r = waiting; waiting = null; r.run(); }
@@ -661,7 +662,6 @@ public final class WaveActivity extends Activity {
               createIdentity.setVisibility(View.GONE);
               backupIdentity.setEnabled(true);
               request.setEnabled(true);
-              if(sms!=null)sms.setEnabled(true);
               resumeWork();
             };
           }

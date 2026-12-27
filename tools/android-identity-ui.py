@@ -56,12 +56,18 @@ def enter(text):shell("input","text",text)
 def launch():
     shell("monkey","-p",PACKAGE,"-c","android.intent.category.LAUNCHER","1")
 def stop():shell("am","force-stop",PACKAGE)
-def unlock():
+def unlock(private=True):
     # The app must ask the real Android credential gate. Use only the disposable
     # emulator credential and do not grant SMS permissions with adb.
     for _ in range(4):
         try:
             root=dump()
+            setup=find(root,label("Private Wave and backups"))
+            if setup is not None:
+                if private:
+                    tap(setup)
+                    wait_for(label("Request secure session"))
+                return
             if any(find(root,label(x)) is not None for x in ("Create local identity","Back up local identity","Request secure session")):return
             n=find(root,lambda n:"use pin" in n.get("text","").casefold() or "use screen lock" in n.get("text","").casefold())
             if n is not None:tap(n);time.sleep(2)
@@ -117,7 +123,7 @@ stop()
 shell("locksettings","set-pin",PIN)
 launch();time.sleep(3);unlock()
 if len(sys.argv)==3 and sys.argv[1]=="--upgrade":
-    if not sys.argv[2].startswith("/tmp/leet33-"):
+    if not sys.argv[2].startswith("/tmp/leet34-"):
         raise SystemExit("Expected CI-only signed upgrade APK")
     first=identity()  # previous Leet32 auto-creates its own identity
     sms_denied()
@@ -125,7 +131,7 @@ if len(sys.argv)==3 and sys.argv[1]=="--upgrade":
     adb("install","-r",sys.argv[2],timeout=180)
     launch();time.sleep(3);unlock()
     assert identity()==first,"Existing Leet identity changed on signed in-place upgrade"
-    print("PASS genuine signed Leet32 to 33 in-place upgrade preserved public identity.",flush=True)
+    print("PASS genuine signed Leet32 to 34 in-place upgrade preserved public identity.",flush=True)
 else:
     if len(sys.argv)!=1:raise SystemExit("Invalid smoke arguments")
     click("Create local identity")
@@ -161,3 +167,50 @@ time.sleep(5)
 assert identity()==first,"Restored public identity does not match backup"
 sms_denied()
 print("PASS actual encrypted identity backup restore on clean emulator without SMS role.",flush=True)
+
+# Disposable AVD only. Start without a Wave identity, exercise the real
+# Android role chooser and receive an emulator text. Never send a carrier SMS.
+stop()
+shell("pm","clear",PACKAGE)
+launch();time.sleep(3);unlock(private=False)
+sms_denied()
+click_action("Set as default SMS app")
+choice=wait_for(lambda n:n.get("text","").strip().casefold()=="frozsine messenger" and "permissioncontroller" in n.get("package",""),35)
+tap(choice)
+time.sleep(1)
+root=dump()
+positive=find(root,lambda n:"permissioncontroller" in n.get("package","") and
+    (n.get("resource-id","").endswith("/button1") or n.get("text","").lower() in
+     ("set as default","allow","yes","ok")) and n.get("enabled")=="true")
+if positive is not None:tap(positive)
+print("Android default SMS selection submitted.",flush=True)
+
+def inbox_ready():
+    for _ in range(14):
+        time.sleep(1)
+        root=dump()
+        action=find(root,lambda n:"permissioncontroller" in n.get("package","") and
+            ("permission_allow" in n.get("resource-id","") or n.get("text","").lower() in ("allow","allow all")))
+        if action is not None:
+            tap(action);continue
+        if find(root,lambda n:n.get("resource-id","").endswith("/conversations_fab")) is not None:return
+        if find(root,label("Use PIN")) is not None or find(root,label("Enter PIN")) is not None:
+            enter(PIN);shell("input","keyevent","66");continue
+        btn=find(root,lambda n:n.get("text","").casefold() in ("ok","got it","continue","close","later","skip","dismiss","understand","i understand"))
+        if btn is not None:tap(btn)
+    wait_for(lambda n:n.get("resource-id","").endswith("/conversations_fab"),8)
+inbox_ready()
+assert "MainActivity" in shell("dumpsys","activity","activities")
+for perm in ("READ_SMS","SEND_SMS"):
+    assert "android.permission."+perm+": granted=true" in shell("dumpsys","package",PACKAGE)
+print("PASS default SMS setup from a clean install reached the real inbox without a private identity.",flush=True)
+adb("emu","sms","send","+12025550142","FroZSineInboxTest34")
+click("FroZSineInboxTest34",60)
+def by_id(view):return lambda n:n.get("resource-id","").endswith("/"+view)
+wait_for(by_id("thread_type_message"))
+start=wait_for(by_id("frozen_start"))
+assert start.get("enabled")=="true" and label("Start encrypted session")(start)
+tap(start)
+wait_for(label("Create local identity"))
+wait_for(label("Send a signed 4-second Wave by MMS"))
+print("PASS emulator incoming SMS, ordinary text composer and in-thread encrypted session setup.",flush=True)

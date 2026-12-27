@@ -24,10 +24,15 @@ assert ET.parse(main / 'AndroidManifest.xml').find('application').get(attr+'allo
 print('Private composer, draft, background send and MMS guards present.')
 splash=(pkg / 'activities/SplashActivity.kt').read_text()
 assert 'Telephony.Sms.getDefaultSmsPackage(this) == packageName' in splash
-assert 'startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))' in splash
+assert 'startActivity(Intent(this, org.smssecure.smssecure.drop.SmsStartActivity::class.java))' in splash
 wave=(main / 'java/org/smssecure/smssecure/drop/WaveActivity.java').read_text()
 assert 'if (!store.hasIdentity() && !createRequested)' in wave
-assert 'if (sms != null) sms.setEnabled(false)' in wave
+assert 'sms.setEnabled(false)' not in wave
+start=(main / 'java/org/smssecure/smssecure/drop/SmsStartActivity.java').read_text()
+assert 'createRequestRoleIntent' in start and 'DropStore' not in start
+assert 'MainActivity.class' in start and 'MainActivity::class.java' in splash
+assert 'binding.frozenStart.setOnClickListener { showWave() }' in thread
+assert 'binding.frozenStart.beVisibleIf(number != null && !secure)' in thread
 assert 'Intent.ACTION_CREATE_DOCUMENT' in wave and 'store.restoreIdentity(blob,pass)' in wave
 store=(main / 'java/org/smssecure/smssecure/drop/DropStore.java').read_text()
 assert 'Existing identity differs; never overwrite it' in store

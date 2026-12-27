@@ -50,6 +50,8 @@
         val protect = number != null && WaveTransport.protectedThread(this, number)
         privateRecipient = if (protect && number != plainOverride) number else null
         val secure = privateRecipient != null
+        binding.frozenStart.beVisibleIf(number != null && !secure)
+        binding.frozenStart.text = if (protect) "Review secure session" else "Start encrypted session"
         binding.frozenBar.beVisibleIf(secure)
         if (!isRecycleBin && !isSpecialNumber()) binding.messageHolder.root.beVisibleIf(!secure && participants.isNotEmpty())
         if (number == null || !isActivityVisible || FrozenGate.needsUnlock()) return
@@ -66,6 +68,7 @@
     }
 
     private fun bindWaveComposer() {
+        binding.frozenStart.setOnClickListener { showWave() }
         binding.frozenStatus.setOnClickListener { showWave() }
         binding.frozenPlain.setOnClickListener {
             val number = privateRecipient ?: return@setOnClickListener

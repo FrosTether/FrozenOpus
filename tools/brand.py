@@ -157,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=33")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.9-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=34")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.10-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -190,6 +190,10 @@ change("app/src/debug/res/values/strings.xml", ">Messages_debug<", ">FrozenOpus<
 shutil.copytree(source.parents[1] / "frost-staging/src", root / "app/src/main/java", dirs_exist_ok=True)
 main = "app/src/main/"
 change(main + "AndroidManifest.xml", "    </application>", """        <activity
+            android:name="org.smssecure.smssecure.drop.SmsStartActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
             android:name="org.smssecure.smssecure.drop.WaveActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -220,13 +224,13 @@ change(thread, "            R.id.block_number -> blockNumber()", """            
             }
             R.id.block_number -> blockNumber()""")
 
-# Before taking the system SMS role, let a new installation try a private wave independently.
+# Keep the original Messages inbox. No Wave identity is required to choose the SMS role.
 change(main + "kotlin/org/fossify/messages/activities/SplashActivity.kt",
        "        startActivity(Intent(this, MainActivity::class.java))",
        """        if (android.provider.Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
             startActivity(Intent(this, MainActivity::class.java))
         } else {
-            startActivity(Intent(this, org.smssecure.smssecure.drop.WaveActivity::class.java))
+            startActivity(Intent(this, org.smssecure.smssecure.drop.SmsStartActivity::class.java))
         }""")
 
 # An isolated debug install is useful when the first preview's ephemeral signing key is gone.
@@ -254,7 +258,7 @@ shutil.copyfile(leet / "WaveMms.kt", root / main / "kotlin/WaveMms.kt")
 change(main + "AndroidManifest.xml", 'android:allowBackup="true"', 'android:allowBackup="false"')
 layout = main + "res/layout/activity_thread.xml"
 change(layout, 'app:layout_constraintBottom_toTopOf="@id/message_holder"',
-       'app:layout_constraintBottom_toTopOf="@id/frozen_bar"')
+       'app:layout_constraintBottom_toTopOf="@id/frozen_start"')
 anchor = '        <include\n            android:id="@+id/message_holder"'
 change(layout, anchor, (leet / "composer.xml.inc").read_text() + anchor)
 change(thread, "import android.annotation.SuppressLint", """import android.annotation.SuppressLint
