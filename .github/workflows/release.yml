@@ -1,27 +1,26 @@
-name: FroZSine Messenger 33 verified ARM64 release
+name: FroZSine Messenger release
+# One workflow for every version; the number comes from tools/brand.py.
+# Pull requests build and test the same app with a throwaway key and never sign or publish.
+# A commit on main whose title starts with [release] signs with the Leet key, updates the published
+# build 32 on an emulator, and publishes only when that keeps the identity.
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
-    paths: ['.github/workflows/release-leet-33.yml']
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish the verified ARM64 signed APK to GitHub Releases'
-        type: boolean
-        default: false
-      compressed:
-        description: 'Use compressed JNI packaging only if the same candidate passed checks'
-        type: boolean
-        default: true
 permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'FrosTether/FrozenOpus' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[frozsine-33]'))
+    if: github.repository == 'FrosTether/FrozenOpus' && (github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, '[release]'))
     strategy:
       fail-fast: true
       matrix:
-        abi: [arm64-v8a, x86_64]
+        include:
+          - name: arm
+            abi: arm64-v8a,armeabi-v7a
+          - name: x86
+            abi: x86_64
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -34,6 +33,12 @@ jobs:
           ref: 4748b160561f3960b884211854e327eeaf98aac0
           path: upstream
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Commons
+          ref: 414e93e11be11317a89189b9e2949a813bf0ea8e
+          path: commons-source
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -43,12 +48,14 @@ jobs:
       - name: Prepare architecture-specific release
         env:
           FROZENOPUS_ABI: ${{ matrix.abi }}
-          FROZENOPUS_COMPRESS_JNI: ${{ (github.event_name == 'push' || inputs.compressed) && '1' || '0' }}
+          FROZENOPUS_COMPRESS_JNI: "1"
         run: |
           python3 tools/brand.py upstream --leet
           python3 tools/check-leet.py upstream
+          python3 tools/frozsine-commons.py commons-source upstream
+          (cd commons-source && bash gradlew --no-daemon --max-workers=3 -PVERSION=7.1.4-frozsine.1 :commons:publishReleasePublicationToMavenLocal)
           cd upstream
-          bash gradlew --no-daemon assembleFossRelease
+          bash gradlew --no-daemon --max-workers=3 assembleFossRelease
       - name: Verify unsigned artifact and corresponding source
         env:
           ABI: ${{ matrix.abi }}
@@ -59,30 +66,35 @@ jobs:
           test -s "$apk"
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/aapt" dump badging "$apk" > badging
-          grep -E "^package: name='tech.finux.frozenopus' versionCode='33'" badging
-          ! grep -q '^application-debuggable' badging
+          code=$(sed -n 's/^VERSION_CODE=//p' upstream/gradle.properties)
+          grep -F "package: name='tech.finux.frozenopus' versionCode='$code' versionName='$(sed -n 's/^VERSION_NAME=//p' upstream/gradle.properties)'" badging
+          if grep -q '^application-debuggable' badging; then exit 1; fi
           unzip -Z1 "$apk" > entries
-          grep -Fx "lib/$ABI/libsignal_jni.so" entries
-          ! awk -F/ -v abi="$ABI" '$1=="lib" && $2!=abi{bad=1} END{exit bad?0:1}' entries
+          test "$(awk -F/ '$1=="lib"{print $2}' entries | sort -u | paste -sd,)" = "$ABI"
+          for abi in ${ABI//,/ }; do grep -Fx "lib/$abi/libsignal_jni.so" entries; done
+          python3 tools/apk-size.py "$apk" 40000000
           cp "$apk" output/app.apk
           (cd output && sha256sum app.apk > SHA256SUMS)
           if [[ "$ABI" == x86_64 ]]; then
             "$tools/d8" --min-api 26 --output output/vectors.zip build/test/org/smssecure/smssecure/crypto/ProtocolVectors*.class
           fi
-          if [[ "$ABI" == arm64-v8a ]]; then
+          if [[ "$ABI" == arm* ]]; then
             git -C upstream add -N app/src/main/java app/src/main/assets/protocol-notices app/src/main/kotlin/WaveMms.kt
             git -C upstream diff --binary > output/frozenopus.patch
+            git -C commons-source archive --format=tar.gz -o "$PWD/output/commons-source.tar.gz" HEAD
+            git -C commons-source diff --binary > output/commons.patch
             git archive --format=tar.gz -o output/FrozenOpus-source.tar.gz HEAD
             git -C upstream archive --format=tar.gz -o "$PWD/output/upstream-source.tar.gz" HEAD
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: leet33-unsigned-${{ matrix.abi }}
+          name: leet-unsigned-${{ matrix.name }}
           path: output/
           retention-days: 2
   sign_and_check:
     needs: build
-    if: github.repository == 'FrosTether/FrozenOpus' && github.ref == 'refs/heads/main'
+    env:
+      SIGNER: d2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -91,44 +103,54 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: leet33-unsigned-arm64-v8a
-          path: arm64
+          name: leet-unsigned-arm
+          path: arm
       - uses: actions/download-artifact@v4
         with:
-          name: leet33-unsigned-x86_64
+          name: leet-unsigned-x86
           path: x86
-      - name: Verify input identity and sign with existing dedicated Leet signer
+      - name: Sign with the existing Leet key, or a throwaway key on a pull request
         env:
-          STORE_B64: ${{ secrets.FROZENOPUS_KEYSTORE_B64 }}
-          STORE_PASS: ${{ secrets.FROZENOPUS_STORE_PASSWORD }}
+          STORE_B64: ${{ github.event_name == 'push' && secrets.FROZENOPUS_KEYSTORE_B64 || '' }}
+          STORE_PASS: ${{ github.event_name == 'push' && secrets.FROZENOPUS_STORE_PASSWORD || 'throwaway' }}
         run: |
           set -euo pipefail
           umask 077
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           echo "TOOLS=$tools" >> "$GITHUB_ENV"
-          (cd arm64 && sha256sum -c SHA256SUMS)
+          (cd arm && sha256sum -c SHA256SUMS)
           (cd x86 && sha256sum -c SHA256SUMS)
           mkdir dist
           ks=$(mktemp)
           trap 'rm -f "$ks"' EXIT
-          printf '%s' "$STORE_B64" | base64 -d > "$ks"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            printf '%s' "$STORE_B64" | base64 -d > "$ks"
+          else
+            rm "$ks"
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -alias frozenopus -keyalg RSA -keysize 2048 \
+              -validity 2 -storepass "$STORE_PASS" -dname "CN=FroZSine emulator test"
+            SIGNER=$(keytool -exportcert -keystore "$ks" -storepass "$STORE_PASS" -alias frozenopus | sha256sum | cut -d' ' -f1)
+            echo "SIGNER=$SIGNER" >> "$GITHUB_ENV"
+          fi
           unset STORE_B64
-          "$tools/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out dist/FrozenOpus-Leet-33.apk arm64/app.apk
-          "$tools/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out /tmp/leet33-x86.apk x86/app.apk
+          code=$("$tools/aapt" dump badging arm/app.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          echo "CODE=$code" >> "$GITHUB_ENV"
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out "dist/FrozenOpus-Leet-$code.apk" arm/app.apk
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias frozenopus --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out /tmp/leet-x86.apk x86/app.apk
           unset STORE_PASS
       - name: Check signed certificate, package and zip alignment
         run: |
           set -euo pipefail
-          for apk in dist/FrozenOpus-Leet-33.apk /tmp/leet33-x86.apk; do
+          for apk in "dist/FrozenOpus-Leet-$CODE.apk" /tmp/leet-x86.apk; do
             "$TOOLS/apksigner" verify --verbose --print-certs "$apk" | tee verification.txt
             grep -Fx 'Number of signers: 1' verification.txt
             actual=$(sed -nE 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: ([0-9A-Fa-f]{64})$/\2/p' verification.txt | sort -u)
-            test "$actual" = 'd2154a508c7e3dd290f4be77395bfcc5857f856cbc519f7cd841139cec0e4556'
+            test "$actual" = "$SIGNER"
             "$TOOLS/zipalign" -c 4 "$apk"
-            "$TOOLS/aapt" dump badging "$apk" | grep -E "^package: name='tech.finux.frozenopus' versionCode='33'"
+            "$TOOLS/aapt" dump badging "$apk" | grep -F "package: name='tech.finux.frozenopus' versionCode='$CODE'"
           done
-          stat -c '%n = %s bytes' dist/FrozenOpus-Leet-33.apk
-          cp arm64/*.tar.gz arm64/frozenopus.patch dist/
+          stat -c '%n = %s bytes' dist/*.apk
+          cp arm/*.tar.gz arm/*.patch dist/
       - name: Verify signed update and recovery on Android 15
         run: |
           set -euo pipefail
@@ -140,19 +162,31 @@ jobs:
           sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >sdk.log
           export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n leet33 --path "$ANDROID_AVD_HOME/leet33.avd" -k 'system-images;android-35;google_apis;x86_64' --force
-          printf 'avd.ini.encoding=UTF-8\npath=%s/leet33.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/leet33.ini"
-          emulator -avd leet33 -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 >emulator.log 2>&1 &
-          trap 'adb emu kill >/dev/null 2>&1 || true; rm -f /tmp/leet33-x86.apk /tmp/leet32.apk' EXIT
+          echo no | avdmanager create avd -n leet --path "$ANDROID_AVD_HOME/leet.avd" -k 'system-images;android-35;google_apis;x86_64' --force
+          printf 'avd.ini.encoding=UTF-8\npath=%s/leet.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/leet.ini"
+          emulator -avd leet -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 >emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true; rm -f /tmp/leet-x86.apk /tmp/leet32.apk' EXIT
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done'
           adb shell input keyevent 82
           adb shell wm dismiss-keyguard
           # Install old signed build, then upgrade with identical signature.
-          adb install /tmp/leet32.apk
-          python3 tools/android-identity-ui.py --upgrade /tmp/leet33-x86.apk
+          # A throwaway key can't update the published app, so pull requests install it fresh.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            adb install /tmp/leet32.apk
+            check=(--upgrade /tmp/leet-x86.apk)
+          else
+            adb install /tmp/leet-x86.apk
+            check=()
+          fi
+          if ! python3 -u tools/android-identity-ui.py "${check[@]}"; then
+            adb logcat -b crash -d
+            adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
+            adb shell dumpsys role | grep -A4 android.app.role.SMS || true
+            exit 1
+          fi
           # Exercise the signed APK's exact Android native library and classes,
           # independently of the host JVM vectors.
-          unzip -p /tmp/leet33-x86.apk lib/x86_64/libsignal_jni.so > /tmp/libsignal_jni.so
+          unzip -p /tmp/leet-x86.apk lib/x86_64/libsignal_jni.so > /tmp/libsignal_jni.so
           adb push /tmp/libsignal_jni.so x86/vectors.zip /data/local/tmp/
           adb shell chmod 444 /data/local/tmp/vectors.zip
           base=$(adb shell pm path tech.finux.frozenopus | sed -n 's/^package://p' | tr -d '\r')
@@ -166,19 +200,19 @@ jobs:
           (cd dist && sha256sum *.apk *.patch *.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: leet33-verified-signed-arm64
+          name: ${{ github.event_name == 'push' && 'leet-verified-signed' || 'leet-throwaway-signed' }}
           path: dist/
           retention-days: 7
   publish:
     needs: sign_and_check
-    if: github.repository == 'FrosTether/FrozenOpus' && github.ref == 'refs/heads/main' && (inputs.publish || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[frozsine-33]')))
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: leet33-verified-signed-arm64
+          name: leet-verified-signed
           path: dist
       - name: Publish only the tested current main commit
         working-directory: dist
@@ -189,12 +223,20 @@ jobs:
           set -euo pipefail
           sha256sum -c SHA256SUMS
           test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          apk=$(ls FrozenOpus-Leet-*.apk)
+          code=${apk//[!0-9]/}
+          name=$(tar xzOf FrozenOpus-source.tar.gz tools/brand.py | sed -n 's/.*"VERSION_NAME=\([0-9.]*-leet\)".*/\1/p')
+          test -n "$name"
           cat > notes.md <<'NOTES'
-          FroZSine Messenger Build 33 ARM64. Existing package tech.finux.frozenopus and Leet signing identity preserved.
+          **Smaller app.** Leftover debugging data is gone, so the app takes far less space on the phone. It now also installs on older 32-bit ARM phones. Update over build 32 or later; your identity stays.
+
+          Existing package tech.finux.frozenopus and Leet signing identity preserved.
           Obtainium source https://github.com/FrosTether/FrozenOpus (prereleases enabled, filter ^FrozenOpus-Leet-[0-9]+[.]apk$).
+          FroZSine is an independent GPL fork of Fossify Messages and Commons. The SMS inbox uses the FroZSine package and Leet signing key.
+          Choose Set as default SMS app to open Messages. No Wave identity is required for SMS. In a one-to-one conversation, tap the SMS/MMS mode button and select Start encrypted session to create or restore a private identity and exchange signed Waves. Compare safety codes before accepting a session.
           Encrypted identity backups use a separate recovery passphrase. The identity backup does not contain chat history or session keys. Keep existing identity; do not uninstall.
           SMS/MMS requires normal Android default SMS role. Plain SMS/MMS is not encrypted. The Wave/Signal/optional OTR transport is separate from the Signal service.
           Carrier delivery and physical biometric verification not covered by emulator; custom transport is not an independently audited full quantum-safe protocol.
           NOTES
           echo "Build and tests https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" >> notes.md
-          gh release create v1.10.9-leet FrozenOpus-Leet-33.apk *.tar.gz frozenopus.patch SHA256SUMS --target "$GITHUB_SHA" --prerelease --title 'FroZSine Messenger — Build 33 ARM64' --notes-file notes.md
+          gh release create "v$name" "$apk" *.tar.gz *.patch SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "FroZSine Messenger — Build $code" --notes-file notes.md
