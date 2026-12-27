@@ -11,6 +11,7 @@ import java.util.Arrays;
 public final class FrostOpus {
   private final byte[] ogg,wav;
   private static final int HEAD=47, AUDIO=136;
+  private static final int MAX=31000;
   private static final int WAV=32044, PREFIX=8+4+9+4+1;
   public FrostOpus(byte[] ogg,byte[] wav) {
     if (ogg.length!=7556 || wav.length!=WAV) throw new IllegalArgumentException("Missing carrier");
@@ -26,7 +27,7 @@ public final class FrostOpus {
     return c;
   }
   public byte[] wrap(byte[] packet) {
-    if(packet.length<1||packet.length>20000) throw new IllegalArgumentException("Packet length");
+    if(packet.length<1||packet.length>MAX) throw new IllegalArgumentException("Packet length");
     int size=WAV+8+packet.length+(packet.length&1), payload=PREFIX+size;
     int count=payload/255+1, end=HEAD+27+count+payload;
     byte[] result=new byte[end+ogg.length-AUDIO];
@@ -42,11 +43,15 @@ public final class FrostOpus {
     b.position(end); b.put(ogg,AUDIO,ogg.length-AUDIO);
     return result;
   }
+  /** A handshake Wave as a playable Opus file. The other phone rebuilds the exact WAV from it. */
+  public byte[] pack(byte[] wave){return wrap(FrostWave.compact(wave));}
+  /** Returns the rebuilt WAV. Its signature still has to be verified. */
+  public byte[] unpack(byte[] file){return FrostWave.expand(unwrap(file));}
   public byte[] unwrap(byte[] file){
-    if(file.length<39000||file.length>61000)throw new IllegalArgumentException("Invalid FrostOpus size");
+    if(file.length<39000||file.length>71000)throw new IllegalArgumentException("Invalid FrostOpus size");
     int offset=HEAD+27+(file[HEAD+26]&255)+PREFIX+WAV+8;
     int len=little(file).getInt(offset-4);
-    if(len<=0||len>20000||offset+len>file.length)throw new IllegalArgumentException("Invalid payload");
+    if(len<=0||len>MAX||offset+len>file.length)throw new IllegalArgumentException("Invalid payload");
     byte[] packet=Arrays.copyOfRange(file,offset,offset+len);
     if(!Arrays.equals(file,wrap(packet)))throw new IllegalArgumentException("Changed FrostOpus file");
     return packet;

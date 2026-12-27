@@ -10,15 +10,15 @@ import org.fossify.messages.receivers.MmsSentReceiver
 
 internal object WaveMms {
     @JvmStatic
-    fun submit(context: Context, recipient: String, sim: Int, caption: String, payload: ByteArray, wave: Boolean) {
+    fun submit(context: Context, recipient: String, sim: Int, caption: String, payload: ByteArray,
+               name: String, mime: String) {
         val settings = Settings().apply {
             useSystemSending = true
             group = false
             if (sim >= 0) subscriptionId = sim
         }
         val message = Message(caption, arrayOf(recipient))
-        val name = if (wave) "FrozenWave.wav" else "Frozen.ice"
-        message.addMedia(payload, if (wave) "audio/wav" else "application/octet-stream", name, name)
+        message.addMedia(payload, mime, name, name)
         val transaction = Transaction(context, settings)
         check(transaction.checkMMS(message))
         transaction.setExplicitBroadcastForSentMms(Intent(context, MmsSentReceiver::class.java))

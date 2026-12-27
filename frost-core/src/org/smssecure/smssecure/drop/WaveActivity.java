@@ -339,30 +339,23 @@ public final class WaveActivity extends Activity {
     } else issue();
   }
 
-  private void deliverWave(File file, String kind) {
+  private void deliverWave(File file, String kind, boolean original) {
     if (standalone) { share(file,"audio/wav"); return; }
     lastWave = file;
     retry.setVisibility(View.VISIBLE);
     work(() -> {
-      WaveTransport.queue(this,who,sim,kind,java.nio.file.Files.readAllBytes(file.toPath()));
+      WaveTransport.queue(this,who,sim,kind,java.nio.file.Files.readAllBytes(file.toPath()),original);
       return () -> note("Wave submitted to MMS. Check delivery in the thread.");
     });
   }
 
   private void issue() {
     work(() -> {
-      byte[] seed = FrostedPqIdentity.newSeed();
-      try (FrostDrop me = store.unlock(); FrostDrop temp = new FrostDrop(seed)) {
-        long now = System.currentTimeMillis();
-        SignalChannel signal = SignalChannel.create();
-        byte[] bytes = me.handshake(temp,1440,null,now,signal.offer());
-        WaveHandshake wave = WaveHandshake.parse(bytes, now);
-        File file = cache("FrozenWave.wav",bytes);
-        FrostAudio.Address old = store.peer();
-        store.end();
-        store.saveSession(signal.save(),wave,true);
-        return () -> { showState(old,null,wave.expires); deliverWave(file,WaveRoute.REQUEST); };
-      } finally { Arrays.fill(seed,(byte)0); }
+      byte[] bytes = WaveTransport.request(store);
+      long until = WaveHandshake.parse(bytes,System.currentTimeMillis()).expires;
+      File file = cache("FrozenWave.wav",bytes);
+      FrostAudio.Address old = store.peer();
+      return () -> { showState(old,null,until); deliverWave(file,WaveRoute.REQUEST,false); };
     });
   }
 
@@ -529,13 +522,17 @@ public final class WaveActivity extends Activity {
     try (FrostDrop me = store.unlock(); DropStore.Session session = store.session()) {
       FrostAudio.Address old = store.peer();
       long now = System.currentTimeMillis();
-      if (file.length > 0 && file[0] == 'R') {
-        WaveHandshake wave = WaveHandshake.parse(file,now);
+      boolean original = file.length > 0 && file[0] == 'R';
+      if (original || (file.length > 0 && file[0] == 'O')) {
+        WaveHandshake wave = WaveHandshake.parse(original ? file : WaveTransport.codec(this).unpack(file),now);
         WaveRoute.requireKind(expected,true,wave.reply);
         if (wave.protocol().length == 0) throw new SecurityException();
         me.checkPeer(wave.sender);
         wave.validate(session == null ? null : session.pending,now);
-        return () -> confirm(old,wave);
+        if (!standalone && DropStore.same(old,wave.sender)
+            && wave.yieldsTo(session == null ? null : session.pending,now))
+          return () -> note("You both asked at once. Your request is being used. Waiting for the reply.");
+        return () -> confirm(old,wave,original);
       }
       Ice ice = Ice.parse(file,false);
       if (session == null || remote == null ||
@@ -564,10 +561,11 @@ public final class WaveActivity extends Activity {
     }
   }
 
-  private void confirm(FrostAudio.Address old, WaveHandshake wave) {
+  private void confirm(FrostAudio.Address old, WaveHandshake wave, boolean original) {
     boolean changed = old != null && !DropStore.same(old,wave.sender);
-    // An exact response to our pending request from an already pinned identity.
-    if (wave.reply && old != null && !changed) { accept(old,wave); return; }
+    // The codes were compared before and this signature is from the same identity. A reply must also
+    // match our pending request. A new or changed identity always needs the person.
+    if (old != null && !changed && (wave.reply || !standalone)) { accept(old,wave,original); return; }
     AlertDialog dialog = new AlertDialog.Builder(this)
         .setTitle(changed ? "Identity changed" : wave.reply ? "Verify reply" : "Secure session request")
         .setMessage(who + "\n" + wave.sender.fotrId() + "\n" + FrostDrop.safety(wave.sender)
@@ -575,12 +573,12 @@ public final class WaveActivity extends Activity {
             + (changed ? " This replaces the saved identity." : "")
             + (!wave.reply && sessionEnd != 0 ? " Accepting deletes the previous session keys." : ""))
         .setNegativeButton("Decline",null)
-        .setPositiveButton(wave.reply ? "Codes match · connect" : (standalone ? "Accept & reply" : "Accept & send MMS"), (d,w) -> accept(old,wave)).create();
+        .setPositiveButton(wave.reply ? "Codes match · connect" : (standalone ? "Accept & reply" : "Accept & send MMS"), (d,w) -> accept(old,wave,original)).create();
     dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     dialog.show();
   }
 
-  private void accept(FrostAudio.Address old, WaveHandshake wave) {
+  private void accept(FrostAudio.Address old, WaveHandshake wave, boolean original) {
     work(() -> {
           try (DropStore.Session current = store.session(); FrostDrop me = store.unlock()) {
             byte[] pending = current == null ? null : current.pending;
@@ -598,7 +596,7 @@ public final class WaveActivity extends Activity {
               store.saveSession(signal.save(),wave,false);
               return () -> {
                 showState(wave.sender,wave.session,wave.expires);
-                if (reply != null) deliverWave(reply,WaveRoute.REPLY);
+                if (reply != null) deliverWave(reply,WaveRoute.REPLY,original);
               };
             } finally { Arrays.fill(seed,(byte)0); }
           }

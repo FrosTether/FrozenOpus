@@ -228,7 +228,7 @@ jobs:
           name=$(tar xzOf FrozenOpus-source.tar.gz tools/brand.py | sed -n 's/.*"VERSION_NAME=\([0-9.]*-leet\)".*/\1/p')
           test -n "$name"
           cat > notes.md <<'NOTES'
-          **Smaller app.** Leftover debugging data is gone, so the app takes far less space on the phone. It now also installs on older 32-bit ARM phones. Update over build 32 or later; your identity stays.
+          **Faster private chats.** The 4-second Wave is now sent as a real Opus file of about 70 KB, down from 768 KB. Once you have compared codes with a contact, new keys are exchanged by themselves when either of you opens the chat. A new contact or a changed identity still needs you to compare codes. Both phones need this build; for an older one, use "Share original Wave instead". Update over build 32 or later; your identity stays.
 
           Existing package tech.finux.frozenopus and Leet signing identity preserved.
           Obtainium source https://github.com/FrosTether/FrozenOpus (prereleases enabled, filter ^FrozenOpus-Leet-[0-9]+[.]apk$).
