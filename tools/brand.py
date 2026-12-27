@@ -376,7 +376,7 @@ change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt"
                     else -> conversation.snippet
                 }""")
 
-# PIN rooms, people and Spots over the Qore relay. --rooms-node=HOST:PORT sets the node of debug builds.
+# PIN rooms, people and Spots over the Qore relay. --rooms-node=HOST:PORT uses another node, for tests.
 import subprocess
 subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "rooms/install.py"), str(root),
                 *(a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--rooms-node="))], check=True)

@@ -45,4 +45,5 @@ If the owner leaves, the room goes on, but nobody can remove people or change th
 - Messages come in while the Rooms screen is open. There are no notifications yet.
 - The files on the phone are encrypted with a keystore key that doesn't ask for the screen lock itself, unlike the Wave key. The app's unlock screen comes first.
 - Builds with rooms ask Android for internet access, which the SMS app alone doesn't need.
+- There is one relay so far. Rooms stop while it is down. It sees the network address of each phone, when it sends, and which messages it fetches, but not what they say. The connection to it is not encrypted, so someone watching that connection sees the same.
 - Nobody outside the project has reviewed this.

@@ -1,22 +1,21 @@
 """Adds PIN rooms to the branded source. Run by tools/brand.py, after the other screens are in place.
 
 Usage: install.py UPSTREAM_FOLDER [HOST:PORT,...]
-Release builds have rooms once RELEASE_NODES has an address. The second argument sets the nodes of debug builds.
+The second argument replaces RELEASE_NODES, so that a test can use a relay of its own.
 """
 from pathlib import Path
 import re
 import shutil
 import sys
 
-# Qore relay nodes, HOST:PORT with commas between. While this is empty, released apps show no rooms.
-RELEASE_NODES = ""
+# Qore relay nodes, HOST:PORT with commas between, tried in order. While this is empty, the app shows no rooms.
+RELEASE_NODES = "172.86.104.148:47201"
 
 here = Path(__file__).resolve().parent
 root = Path(sys.argv[1])
-debug_nodes = sys.argv[2] if len(sys.argv) > 2 else RELEASE_NODES
-for nodes in (RELEASE_NODES, debug_nodes):
-    if nodes and not re.fullmatch(r"[A-Za-z0-9.-]+:\d+(,[A-Za-z0-9.-]+:\d+)*", nodes):
-        raise SystemExit("Nodes are HOST:PORT, with commas between")
+nodes = sys.argv[2] if len(sys.argv) > 2 else RELEASE_NODES
+if nodes and not re.fullmatch(r"[A-Za-z0-9.-]+:\d+(,[A-Za-z0-9.-]+:\d+)*", nodes):
+    raise SystemExit("Nodes are HOST:PORT, with commas between")
 main = root / "app/src/main"
 
 
@@ -27,18 +26,13 @@ def change(path, old, new):
     path.write_text(data.replace(old, new))
 
 
-def field(nodes):
-    return f'buildConfigField("String", "RELAY_NODES", "\\"{nodes}\\"")\n'
-
-
 shutil.copytree(here / "src", main / "java", dirs_exist_ok=True)
 shutil.copytree(here / "assets", main / "assets", dirs_exist_ok=True)
 
 gradle = root / "app/build.gradle.kts"
-change(gradle, "    defaultConfig {\n", "    defaultConfig {\n        " + field(RELEASE_NODES))
-change(gradle, "        debug {\n", "        debug {\n            " + field(debug_nodes))
+change(gradle, "    defaultConfig {\n", "    defaultConfig {\n        " + f'buildConfigField("String", "RELAY_NODES", "\\"{nodes}\\"")\n')
 # The SMS app itself never asks for the internet, so only builds with rooms do.
-if RELEASE_NODES or debug_nodes:
+if nodes:
     change(main / "AndroidManifest.xml", "    <queries>", '    <uses-permission android:name="android.permission.INTERNET" />\n\n    <queries>')
 change(main / "AndroidManifest.xml", "    </application>", """        <activity
             android:name="org.smssecure.smssecure.rooms.RoomsActivity"

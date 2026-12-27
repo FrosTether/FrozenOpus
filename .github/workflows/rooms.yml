@@ -14,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -48,11 +49,26 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           javac -nowarn -cp "$DIR/json.jar:$DIR/bc.jar" -d "$DIR/out" rooms/src/org/smssecure/smssecure/relay/*.java rooms/test/RelayTest.java
           bash rooms/test/test.sh "$DIR/node/target/release/qore-relay" "$DIR/json.jar:$DIR/bc.jar"
-      - name: Build a debug app that talks to this computer
+      - name: Chat through the released relay when its address changes
         run: |
-          python3 tools/brand.py upstream --rooms-node=10.0.2.2:47301
-          cd upstream && bash gradlew --no-daemon assembleFossDebug
-          mv app/build/outputs/apk/foss/debug/*.apk "$RUNNER_TEMP/rooms/app.apk"
+          set -euo pipefail
+          if git diff HEAD^1 HEAD -- rooms/install.py | grep -q '^+RELEASE_NODES = "[^"]'; then
+            for node in $(sed -n 's/^RELEASE_NODES = "\(.*\)"$/\1/p' rooms/install.py | tr , ' '); do
+              timeout 300 java -cp "$RUNNER_TEMP/rooms/json.jar:$RUNNER_TEMP/rooms/bc.jar:$RUNNER_TEMP/rooms/out" RelayTest "$node" "$node"
+            done
+          fi
+      - name: Build the app as it is released, but talking to this computer
+        env:
+          FROZENOPUS_ABI: x86_64
+          FROZENOPUS_COMPRESS_JNI: "1"
+        run: |
+          set -euo pipefail
+          python3 tools/brand.py upstream --leet --rooms-node=10.0.2.2:47301
+          (cd upstream && bash gradlew --no-daemon --max-workers=3 assembleFossRelease)
+          # A throwaway key, because Android installs nothing unsigned.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass testing -alias test -keyalg RSA -dname CN=test
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:testing --out "$RUNNER_TEMP/rooms/app.apk" upstream/app/build/outputs/apk/foss/release/*-unsigned.apk
       - name: Enable KVM for the emulator
         run: sudo chmod 666 /dev/kvm
       - name: Make a room and chat on Android 15
