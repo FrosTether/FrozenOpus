@@ -99,6 +99,25 @@ public final class WaveVectors {
       System.out.println("Small Opus Wave rebuild, forgery and simultaneous request checks passed");
       WaveHandshake second = WaveHandshake.parse(answer, now);
       require(second.reply && Arrays.equals(second.sender.hash(), b.self.hash()));
+      // A signed end closes only its own session, and never passes for a handshake.
+      byte[] close = codec.unpack(codec.pack(b.closing(sb, first, now)));
+      require(Arrays.equals(second.exchange(), first.exchange()));
+      require(Arrays.equals(WaveHandshake.verifyClose(close, first.exchange(), now).hash(), b.self.hash()));
+      reject(() -> WaveHandshake.parse(close, now));
+      reject(() -> WaveHandshake.verifyClose(close, new byte[32], now));
+      reject(() -> WaveHandshake.verifyClose(close, first.exchange(), now + 900000L));
+      reject(() -> WaveHandshake.verifyClose(request, first.exchange(), now));
+      reject(() -> WaveHandshake.verifyClose(answer, first.exchange(), now));
+      reject(() -> b.closing(sb, first, now + 900000L));
+      close[46 + 32 * 20] ^= 1;
+      reject(() -> WaveHandshake.verifyClose(close, first.exchange(), now));
+      long end = now + FrostDrop.DAY;
+      require(QuietTimer.due(now, 15, true, 0, end) == now + 900000L);
+      require(QuietTimer.due(now, 15, false, 0, end) == now + 1020000L);
+      require(QuietTimer.due(now, 15, true, 2, end) == end);
+      require(QuietTimer.due(now, 1440, false, 0, end) == end);
+      for (int n : new int[]{0, 7, 1445}) reject(() -> QuietTimer.due(now, n, true, 0, end));
+      System.out.println("Signed session end and quiet timer checks passed");
       reject(() -> a.handshake(sa, 15, second, now));
       reject(() -> second.validate(null, now));
       reject(() -> second.validate(WaveHandshake.parse(a.handshake(sa, 15, null,now), now).pending(),now));

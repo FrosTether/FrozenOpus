@@ -16,7 +16,7 @@ import org.smssecure.smssecure.lock.*;
 /** Called from the single background worker. Keep only an encrypted identity, pins and replay IDs. */
 final class DropStore implements FrostDrop.Receipt {
   private final Context app;
-  private final String pin;
+  final String pin;
   private static final String MASTER = "wave-master-v1";
 
   DropStore(Context context, String participant) throws Exception {
@@ -122,6 +122,7 @@ final class DropStore implements FrostDrop.Receipt {
   }
 
   void end() throws Exception {
+    WaveQuiet.forget(app,pin);
     SecureChat.forget(pin);
     FrozenKeystore.forget(alias());
     new AtomicFile(new File(app.getNoBackupFilesDir(), alias())).delete();

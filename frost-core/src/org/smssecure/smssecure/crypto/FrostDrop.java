@@ -52,6 +52,13 @@ public final class FrostDrop implements AutoCloseable {
     return FrostWave.invite(self, seed, 10, 528, 4, WaveHandshake.fields(request, now, session.self, minutes, protocol));
   }
 
+  /** Signed now, while the identity is unlocked, so that a locked phone can still end this session later. */
+  public byte[] closing(FrostDrop session, WaveHandshake wave, long now) throws GeneralSecurityException {
+    if (closed) throw new IllegalStateException();
+    checkPeer(session.self);
+    return FrostWave.invite(self, seed, 10, 528, 4, wave.closing(now, session.self));
+  }
+
   public void checkPeer(FrostAudio.Address peer) throws GeneralSecurityException {
     if (closed || peer == null || MessageDigest.isEqual(self.hash(), peer.hash()))
       throw new GeneralSecurityException("Choose another identity");

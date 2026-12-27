@@ -12,6 +12,7 @@ public final class FrostOpus {
   private final byte[] ogg,wav;
   private static final int HEAD=47, AUDIO=136;
   private static final int MAX=31000;
+  public static final int MAX_FILE=71000;
   private static final int WAV=32044, PREFIX=8+4+9+4+1;
   public FrostOpus(byte[] ogg,byte[] wav) {
     if (ogg.length!=7556 || wav.length!=WAV) throw new IllegalArgumentException("Missing carrier");
@@ -48,7 +49,7 @@ public final class FrostOpus {
   /** Returns the rebuilt WAV. Its signature still has to be verified. */
   public byte[] unpack(byte[] file){return FrostWave.expand(unwrap(file));}
   public byte[] unwrap(byte[] file){
-    if(file.length<39000||file.length>71000)throw new IllegalArgumentException("Invalid FrostOpus size");
+    if(file.length<39000||file.length>MAX_FILE)throw new IllegalArgumentException("Invalid FrostOpus size");
     int offset=HEAD+27+(file[HEAD+26]&255)+PREFIX+WAV+8;
     int len=little(file).getInt(offset-4);
     if(len<=0||len>MAX||offset+len>file.length)throw new IllegalArgumentException("Invalid payload");

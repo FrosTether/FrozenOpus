@@ -56,6 +56,9 @@
         binding.frozenBar.beVisibleIf(secure)
         if (!isRecycleBin && !isSpecialNumber()) binding.messageHolder.root.beVisibleIf(!secure && participants.isNotEmpty())
         if (number == null || !isActivityVisible || FrozenGate.needsUnlock()) return
+        org.smssecure.smssecure.drop.WaveQuiet.check(this)
+        // New keys would make unopened messages unreadable, so those come first.
+        if (org.smssecure.smssecure.drop.WaveQuiet.waiting(this, number) > 0) return
         val incoming = messages.lastOrNull {
             WaveRoute.control(it.body) && inboundPart(it, number) != null
         } ?: return
@@ -135,6 +138,7 @@
                             WaveTransport.SENT -> "Encrypted MMS submitted"
                             WaveTransport.REQUESTED -> "New keys requested by MMS. Your message is kept here. Send it after the reply."
                             WaveTransport.WAITING -> "Waiting for the other phone's keys. Your message is kept here."
+                            WaveTransport.OPEN_FIRST -> "This session was closed. Open the messages waiting here first, then send."
                             else -> "Could not submit encrypted MMS. Check the session, SIM and permissions."
                         }
                         android.widget.Toast.makeText(this, outcome, android.widget.Toast.LENGTH_LONG).show()

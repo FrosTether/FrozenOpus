@@ -157,8 +157,8 @@ def change(path, old, new):
         raise RuntimeError(f"Expected one match in {path} for {old!r}")
     file.write_text(data.replace(old, new))
 
-change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=38")
-change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.14-leet")
+change("gradle.properties", "VERSION_CODE=27", "VERSION_CODE=39")
+change("gradle.properties", "VERSION_NAME=1.10.3", "VERSION_NAME=1.10.15-leet")
 change("app/build.gradle.kts", 'archivesName = "messages-$versionCode"',
        'archivesName = "FrozenOpus-$versionCode"')
 change("app/build.gradle.kts", "dependencies {\n    implementation(",
@@ -199,6 +199,15 @@ change(main + "AndroidManifest.xml", "    </application>", """        <activity
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <receiver
+            android:name="org.smssecure.smssecure.drop.WaveQuiet"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
     </application>""")
 change(main + "res/xml/provider_paths.xml", "</paths>",
        '    <cache-path name="frozen_waves" path="waves/"/>\n</paths>')
@@ -367,6 +376,12 @@ change(thread, "        participants.add(contact)\n        showSelectedContacts(
 change(thread, "        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent",
        "        updateWaveComposer()\n        showSelectedContacts()\n        updateMessageType()\n    }\n\n    private fun getPhoneNumbersFromIntent")
 
+# Count private messages and end closed sessions as they arrive, also while the app is locked.
+change(main + "kotlin/org/fossify/messages/receivers/MmsReceiver.kt",
+       "        val glideBitmap = try {", """        org.smssecure.smssecure.drop.WaveQuiet.incoming(context, address, mms.body, mms.participants.size,
+            mms.attachment?.attachments?.singleOrNull()?.getUri())
+        val glideBitmap = try {""")
+
 # Inbox captions identify attachments, never prove sender authenticity.
 change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt",
        "text = smsDraft ?: conversation.snippet", """text = smsDraft ?: when (conversation.snippet) {
@@ -374,6 +389,7 @@ change(main + "kotlin/org/fossify/messages/adapters/BaseConversationsAdapter.kt"
                     org.smssecure.smssecure.crypto.WaveRoute.REPLY -> "Wave reply · Compare codes"
                     org.smssecure.smssecure.crypto.WaveRoute.MESSAGE -> "Private attachment · Open to verify"
                     org.smssecure.smssecure.crypto.WaveRoute.OTR -> "OTR setup · Open to verify"
+                    org.smssecure.smssecure.crypto.WaveRoute.CLOSE -> "Private session closed · Keys destroyed"
                     else -> conversation.snippet
                 }""")
 
