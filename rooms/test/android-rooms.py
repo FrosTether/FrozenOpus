@@ -110,6 +110,11 @@ def open_rooms(hidden=None):
     typed = 0
     for _ in range(60):
         shown = nodes()
+        # The emulator's own launcher can hang on a slow computer, and its message then covers the app.
+        if any("Pixel Launcher isn't responding" in words(n) for n in shown):
+            tap(next(n for n in shown if named("Close app")(n)))
+            adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+            continue
         if hidden and not typed and any(hidden in words(n) for n in shown):
             print("Showed too early:", [(n.get("package"), n.get("class"), words(n)) for n in shown if words(n).strip()])
             raise RuntimeError("Room messages showed before unlocking")
