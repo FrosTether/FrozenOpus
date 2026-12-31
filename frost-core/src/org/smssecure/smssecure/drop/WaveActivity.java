@@ -50,8 +50,10 @@ public final class WaveActivity extends Activity {
   private Uri picked;
   private String caption;
   private int sim;
-  private Button retry;
+  private Button retry, shareOriginal;
   private File lastWave;
+  private String lastWaveKind;
+  private boolean lastWaveOriginal;
   private boolean busy, active, loaded;
   private Runnable waiting;
   private SharedPreferences prefs;
@@ -125,11 +127,13 @@ public final class WaveActivity extends Activity {
     request = button("Request secure session", v -> startRequest());
     label(standalone ? "Share the original 4-second WAV, then import the signed reply."
         : "Send a signed 4-second Wave by MMS. Open the thread to review the reply. Carrier rates apply.", 14, Color.LTGRAY);
-    retry = button("Share original Wave instead", v -> {
-      if (lastWave != null && !FrozenGate.needsUnlock() && sessionEnd > System.currentTimeMillis())
+    retry = button("Retry same Wave via MMS", v -> submitLastWave());
+    shareOriginal = button("Share original Wave instead", v -> {
+      if (!busy && lastWave != null && !FrozenGate.needsUnlock() && sessionEnd > System.currentTimeMillis())
         share(lastWave,"audio/wav");
     });
     retry.setVisibility(View.GONE);
+    shareOriginal.setVisibility(View.GONE);
     button("Import wave or encrypted file", v -> {
       if (busy) return;
       if (!loaded) { resumeWork(); return; }
@@ -360,10 +364,47 @@ public final class WaveActivity extends Activity {
   private void deliverWave(File file, String kind, boolean original) {
     if (standalone) { share(file,"audio/wav"); return; }
     lastWave = file;
+    lastWaveKind = kind;
+    lastWaveOriginal = original;
     retry.setVisibility(View.VISIBLE);
+    shareOriginal.setVisibility(View.VISIBLE);
+    submitLastWave();
+  }
+
+  /** Retry the same signed bytes, not a fresh exchange. No automatic resend or plaintext fallback. */
+  private void submitLastWave() {
+    if (standalone || busy || !active || FrozenGate.needsUnlock() || lastWave == null ||
+        !WaveRoute.control(lastWaveKind) || sessionEnd <= System.currentTimeMillis()) return;
+    if (!hasSmsRole()) {
+      note("FroZSine must be the default SMS app to send this Wave. The request is kept here.");
+      return;
+    }
+    final File file = lastWave;
+    final String kind = lastWaveKind;
+    final boolean original = lastWaveOriginal;
     work(() -> {
-      WaveTransport.queue(this,who,sim,kind,java.nio.file.Files.readAllBytes(file.toPath()),original);
-      return () -> note("Wave submitted to MMS. Check delivery in the thread.");
+      final byte[] signed;
+      try {
+        signed = java.nio.file.Files.readAllBytes(file.toPath());
+        WaveHandshake handshake = WaveHandshake.parse(signed,System.currentTimeMillis());
+        WaveRoute.requireKind(kind,true,handshake.reply);
+      } catch (Exception invalid) {
+        return () -> note("The saved Wave is missing, expired or invalid. Renew the session before sending.");
+      }
+      try {
+        WaveTransport.queue(this,who,sim,kind,signed,original);
+      } catch (Exception failed) {
+        return () -> {
+          if (lastWave != file) return;
+          if (remote == null) status.setText("Wave not confirmed submitted");
+          note("Could not submit Wave to MMS. Check SIM, mobile data and SMS app settings. Retry the same Wave or share the original. No plaintext fallback.");
+        };
+      }
+      return () -> {
+        if (lastWave != file) return;
+        if (remote == null) status.setText("Wave submitted · waiting for signed reply");
+        note("Wave submitted to MMS, not confirmed delivered. Check the carrier send status in the thread before retrying.");
+      };
     });
   }
 
@@ -640,6 +681,10 @@ public final class WaveActivity extends Activity {
   private final Runnable expiry = () -> {
     if (sessionEnd != 0 && System.currentTimeMillis() >= sessionEnd) {
       sessionEnd = 0;
+      lastWave = null;
+      lastWaveKind = null;
+      retry.setVisibility(View.GONE);
+      shareOriginal.setVisibility(View.GONE);
       remote = null;
       setMode("",false);
       draft.setText("");
@@ -654,7 +699,9 @@ public final class WaveActivity extends Activity {
     clearMessage();
     draft.setText("");
     lastWave = null;
+    lastWaveKind = null;
     retry.setVisibility(View.GONE);
+    shareOriginal.setVisibility(View.GONE);
     peer = identity;
     remote = key;
     setMode(key == null ? "" : "Signal ratchet",false);
