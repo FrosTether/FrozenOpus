@@ -1,0 +1,99 @@
+name: fOTR wire boundary Android candidate
+on:
+  pull_request:
+    paths:
+      - 'frost-core/src/org/smssecure/smssecure/crypto/Ice.java'
+      - 'frost-core/src/org/smssecure/smssecure/crypto/WireProfile.java'
+      - 'protocol/**'
+      - 'test-vectors/fotr-wire-v2.tsv'
+      - 'tools/protocol-jvm.sh'
+      - '.github/workflows/fotr-wire-v2-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Messages
+          ref: 4748b160561f3960b884211854e327eeaf98aac0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FossifyOrg/Commons
+          ref: 414e93e11be11317a89189b9e2949a813bf0ea8e
+          path: commons-source
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: bash tools/crypto-jvm.sh
+      - run: bash tools/protocol-jvm.sh
+      - name: Compile existing Build 35 overlay with new guards
+        env:
+          FROZENOPUS_ABI: ${{ matrix.abi }}
+          FROZENOPUS_COMPRESS_JNI: '1'
+        run: |
+          set -euo pipefail
+          python3 tools/brand.py upstream --leet
+          python3 tools/check-leet.py upstream
+          python3 tools/frozsine-commons.py commons-source upstream
+          (cd commons-source && bash gradlew --no-daemon --max-workers=3 -PVERSION=7.1.4-frozsine.1 :commons:publishReleasePublicationToMavenLocal)
+          (cd upstream && bash gradlew --no-daemon --max-workers=3 assembleFossRelease)
+          apk=$(find upstream/app/build/outputs/apk/foss/release -name '*-unsigned.apk' -print -quit)
+          test -s "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/aapt" dump badging "$apk" | grep -E "^package: name='tech.finux.frozenopus' versionCode='35'"
+          "$tools/zipalign" -c 4 "$apk"
+          unzip -Z1 "$apk" | grep -Fx "lib/${{ matrix.abi }}/libsignal_jni.so"
+          stat -c '%s unsigned bytes' "$apk"
+      - name: Test actual candidate APK with disposable emulator-only key
+        if: matrix.abi == 'x86_64'
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          apk=$(find upstream/app/build/outputs/apk/foss/release -name '*-unsigned.apk' -print -quit)
+          umask 077
+          export TEST_PASS="$(openssl rand -hex 24)"
+          ks="$RUNNER_TEMP/disposable-only.p12"
+          keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass:env TEST_PASS -alias wire-test -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable CI Only'
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias wire-test --ks-pass env:TEST_PASS --key-pass env:TEST_PASS --out /tmp/leet-wire-test.apk "$apk"
+          rm -f "$ks"; unset TEST_PASS
+          "$tools/apksigner" verify /tmp/leet-wire-test.apk
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' > sdk.log
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n wiretest --path "$ANDROID_AVD_HOME/wiretest.avd" -k 'system-images;android-35;google_apis;x86_64' --force
+          printf 'avd.ini.encoding=UTF-8\npath=%s/wiretest.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/wiretest.ini"
+          emulator -avd wiretest -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 > emulator.log 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true; rm -f /tmp/leet-wire-test.apk' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done'
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb install /tmp/leet-wire-test.apk
+          if ! python3 -u tools/android-identity-ui.py; then
+            adb logcat -b crash -d; exit 1
+          fi
+          "$tools/d8" --min-api 26 --output /tmp/wire-vectors.zip build/test/org/smssecure/smssecure/crypto/ProtocolVectors*.class
+          unzip -p /tmp/leet-wire-test.apk lib/x86_64/libsignal_jni.so > /tmp/libsignal_jni.so
+          adb push /tmp/libsignal_jni.so /tmp/wire-vectors.zip /data/local/tmp/
+          adb shell chmod 444 /data/local/tmp/wire-vectors.zip
+          base=$(adb shell pm path tech.finux.frozenopus | sed -n 's/^package://p' | tr -d '\r')
+          test -n "$base"
+          adb shell "CLASSPATH=/data/local/tmp/wire-vectors.zip:$base LD_LIBRARY_PATH=/data/local/tmp app_process /system/bin org.smssecure.smssecure.crypto.ProtocolVectors" | tee protocol.log
+          grep -F "PASS OTRv3 inside Signal" protocol.log
+          grep -F "PASS expiry at operation and commit boundary" protocol.log
