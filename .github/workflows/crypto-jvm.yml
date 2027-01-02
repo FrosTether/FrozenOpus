@@ -2,14 +2,22 @@ name: Frost crypto JVM
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   vectors:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: FrosTether/frost-qore
+          ref: a66c2f987997aad703d8561a93cf214853c3bead
+          path: build/frost-qore
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,3 +25,13 @@ jobs:
       - name: Compile staged crypto and run vectors
         run: bash tools/crypto-jvm.sh
       - run: bash tools/protocol-jvm.sh
+      - name: FOT2 sessions between Java and Rust, both ways
+        run: |
+          cmp test-vectors/fot2-session.json build/frost-qore/test-vectors/fot2-session.json
+          cmp docs/wownero-frozenopus-spec.md build/frost-qore/docs/wownero-frozenopus-spec.md
+          cargo build --locked --manifest-path build/frost-qore/Cargo.toml -p qoin-fotr --example fot2-peer
+          bash tools/fot2-jvm.sh build/frost-qore/target/debug/examples/fot2-peer
+      - name: Sound through AAC, Opus and FLAC
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          bash tools/wave-survival.sh

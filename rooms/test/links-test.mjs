@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const {socialUrl,spotItem,readProfile}=await import('data:text/javascript;base64,'+(await readFile('rooms/assets/rooms/links.js')).toString('base64'));
+const {socialUrl,spotItem,readProfile,username}=await import('data:text/javascript;base64,'+(await readFile('rooms/assets/rooms/links.js')).toString('base64'));
 
 assert.equal(socialUrl('YouTube','@frosted'),'https://www.youtube.com/@frosted');
 assert.equal(socialUrl('YouTube','youtube.com/@frosted'),'https://youtube.com/@frosted');
@@ -15,6 +15,8 @@ for(const [label,value] of [['YouTube','https://evil.example/@frosted'],['YouTub
 
 for(const [title,url] of [['',' https://a.example'],['Song','javascript:alert(1)'],['Song','https://user@a.example/'],['Song','not a link']]) assert.equal(spotItem(title,url),null,title+' '+url);
 assert.deepEqual(spotItem('two\nlines','a.example'),{title:'two lines',url:'https://a.example/'});
+for(const [typed,name] of [['Jacob','jacob.qoin.me'],[' @jacob.qoin.me ','jacob.qoin.me'],['a','a.qoin.me'],['a-b','a-b.qoin.me'],['x'.repeat(32),'x'.repeat(32)+'.qoin.me'],
+  ['',''],['two words',''],['-a',''],['a-',''],['xn--a',''],['x'.repeat(33),''],['jacob.example.com',''],['jаcob','']]) assert.equal(username(typed),name,typed);
 // Profiles come from other people: only what passes the same checks is shown.
 const photo='data:image/jpeg;base64,/9j/4AAQ';
 assert.deepEqual(readProfile({name:' Jay \n Bee ',photo,links:[{label:'X',url:'https://x.com/jay'},{label:'X',url:'https://evil.example/jay'},null],spots:[{title:'Song',url:'https://a.example/'},{title:'Bad',url:'javascript:alert(1)'},7]}),

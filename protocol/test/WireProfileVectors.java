@@ -39,6 +39,7 @@ public final class WireProfileVectors {
     // Positive native Signal exchange still works with explicit profile gate.
     SignalChannel a = SignalChannel.create(), b = SignalChannel.create();
     byte[] offer = a.offer();
+    check(WireProfile.identify(new byte[]{'F','O','T','7'}).id.equals("fotr2-session-768"), "ML-KEM-768 session profile");
     check(WireProfile.identify(offer) == WireProfile.FROZEN_LSG1, "native signal offer");
     check(!accepts(() -> a.finish(new byte[]{'F','O','T','2',0,0,0,1,7})), "FOT2 wrong finish profile");
     a.finish(b.accept(offer));
