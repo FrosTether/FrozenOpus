@@ -1,7 +1,7 @@
 // Rooms, people, Spots and socials. The app's native side holds the keys, talks to the Qore relay and keeps the
 // messages; this only draws them and passes on what the person taps. Names, messages, pictures and links come from
 // other people, so they are only ever set as text or go through the checks in links.js.
-import { PLATFORMS, MAX_LINKS, MAX_SPOT, socialUrl, spotItem, title, readProfile } from './links.js';
+import { PLATFORMS, MAX_LINKS, MAX_SPOT, socialUrl, spotItem, title, readProfile, username } from './links.js';
 import { directory, normalizeNumber } from './phone.js';
 
 const native = window.FrozenRooms;
@@ -135,13 +135,16 @@ function toast(text) {
 }
 const invite = room => 'Join my room “' + room.name + '” in FroZSine Messenger. Open Rooms, tap Join room and use this code:\n' + room.code + '\nI’ll tell you the PIN separately.';
 
-/** Rooms show who said what, so ask for a name before the first one. */
+const NAME_RULE = 'Use 1 to 32 letters, digits or inner hyphens, like jacob.qoin.me.';
+const nameField = value => field('yourname.qoin.me', { maxLength: 40, value, autocapitalize: 'none', spellcheck: false });
+/** Rooms show who said what, so ask for a username before the first one. A name from an older build still counts. */
 function named(next) {
   if (mine().name.trim()) return next();
-  const name = field('Your name', { maxLength: 40 });
-  const say = show('What should people call you?', 'Everyone in your rooms sees this name.', name, button('gold', '', () => {
-    if (!name.value.trim()) return say('Type a name first.', true);
-    saveProfile({ name: name.value.trim() });
+  const name = nameField('');
+  const say = show('Pick your username', 'Everyone in your rooms sees it. It isn’t reserved: someone else can pick the same one, so check who you’re talking to.', name, button('gold', '', () => {
+    const picked = username(name.value);
+    if (!picked) return say(NAME_RULE, true);
+    saveProfile({ name: picked });
     next();
   }, 'Next'));
   name.focus();
@@ -226,11 +229,13 @@ function openSpots() {
     }, 'Put it up'), ...(theirs.length ? theirs : [heading('Friends'), el('p', { className: 'text', textContent: 'Friends’ spots show up here as they fill them.' })]));
 }
 function openMe() {
-  const p = mine(), name = field('Your name', { maxLength: 40, value: p.name });
+  const p = mine(), name = nameField(p.name);
   const picture = button('photo', 'Change photo', () => pickPicture(128, 9000, true, photo => { saveProfile({ photo }); openMe(); }, text => say(text, true)), face(p.name || '?', p.photo, true));
-  const say = show('My profile', 'Everyone in your rooms sees your name and photo.', picture, name, button('gold', '', () => {
-    if (!name.value.trim()) return say('Type a name first.', true);
-    saveProfile({ name: name.value.trim() });
+  const say = show('My profile', 'Everyone in your rooms sees your username and photo.', picture, name, button('gold', '', () => {
+    const picked = username(name.value);
+    if (!picked) return say(NAME_RULE, true);
+    name.value = picked;
+    saveProfile({ name: picked });
     say('Saved.');
   }, 'Save'), button('row', '', openSocials, 'My socials'), button('row', '', openSpots, 'My spot'),
     button('row', '', () => openNumber(), myNumber() ? 'Phone number · ' + myNumber().number : 'Add my phone number'));
@@ -345,10 +350,12 @@ const item = (name, label, text, run, main) => button('item' + (main ? ' main' :
 const link = el('span', { className: 'link', textContent: 'Connecting…' });
 const meSlot = button('me', 'My profile', () => openMe());
 const waiting = el('div', { className: 'list' }), roomRow = el('div', { className: 'rooms' });
+const hello = button('hello', '', () => named(openMe));
 const count = el('span', { className: 'count' }), list = el('div', { className: 'people' });
 const search = field('Search people…', { type: 'search', oninput: () => draw() });
 const home = el('main', { id: 'home' },
-  el('header', { className: 'head' }, el('h1', { className: 'word', textContent: 'Frozen' }), link, meSlot),
+  el('header', { className: 'head' }, el('h1', { className: 'word', textContent: 'FCS' }), link, meSlot),
+  hello,
   el('nav', { className: 'menu' },
     item('lock', 'New room', 'Locked with a PIN', () => named(openCreate), true),
     item('door', 'Join room', 'With a code and PIN', () => named(() => openJoin())),
@@ -383,6 +390,7 @@ function draw() {
   link.hidden = book.online;
   const me = readProfile(book.profile);
   meSlot.replaceChildren(face(mine().name || '?', me.photo));
+  hello.textContent = mine().name.trim() || 'Pick your username';
   arrange(waiting, Object.entries(book.invites).map(([code, i]) => ['i:' + code, i, () => el('div', { className: 'wait' },
     el('span', {}, el('b', { textContent: i.name }), (i.by || 'Someone') + ' invites you to this room'), button('plain', 'Decline ' + i.name, () => { act({ do: 'decline', code }); refresh(); draw(); }, 'No'),
     button('gold', 'Join ' + i.name, () => named(() => { act({ do: 'accept', code }); close(); refresh(); draw(); }), 'Join'))]).concat(Object.entries(book.waiting).map(([code, state]) => ['w:' + code, state, () => el('div', { className: 'wait' },

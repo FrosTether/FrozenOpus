@@ -14,5 +14,6 @@ fetch_jar otr24 "$central/org/jitsi/org.otr4j/0.24/org.otr4j-0.24.jar" fa2364aca
 fetch_jar kotlin "$central/org/jetbrains/kotlin/kotlin-stdlib/2.3.10/kotlin-stdlib-2.3.10.jar" f61662c6d3a2f8ef5bd34362a02d877772c39f393cd394feb259dfaf7f4d8437
 fetch_jar coroutines "$central/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar" 5ca175b38df331fd64155b35cd8cae1251fa9ee369709b36d42e0a288ccce3fd
 cp='build/classes:build/test:build/bcprov-jdk15to18-1.80.jar:build/protocol/signal.jar:build/protocol/kotlin.jar:build/protocol/coroutines.jar:build/protocol/otr24.jar'
-javac -cp "$cp" -d build/test protocol/src/org/smssecure/smssecure/crypto/*.java protocol/test/ProtocolVectors.java
+javac -cp "$cp" -d build/test protocol/src/org/smssecure/smssecure/crypto/*.java protocol/test/ProtocolVectors.java protocol/test/WireProfileVectors.java
 java -Xmx512m -cp "$cp" org.smssecure.smssecure.crypto.ProtocolVectors
+java -Xmx512m -cp "$cp" org.smssecure.smssecure.crypto.WireProfileVectors

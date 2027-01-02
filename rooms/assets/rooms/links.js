@@ -48,6 +48,14 @@ export function title(link) {
   return link.label === 'Website' ? hostname : link.label + ' · ' + pathname.replace(/^\/(add\/)?|\/$/g, '');
 }
 
+/**
+ * A username the way FrostMint and the Qoin chain spell it: 1 to 32 lowercase letters, digits or inner hyphens,
+ * then .qoin.me. Empty when it can't be one. Picking it here reserves nothing and proves nothing.
+ */
+export function username(text) {
+  const label = String(text).trim().toLowerCase().replace(/^@/, '').replace(/\.qoin\.me$/, '');
+  return /^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(label) ? label + '.qoin.me' : '';
+}
 /** What of someone's profile may be shown. Anything that doesn't fit is left out. */
 export function readProfile(raw) {
   const p = raw && typeof raw === 'object' ? raw : {}, list = v => (Array.isArray(v) ? v.slice(0, MAX_LINKS) : []);

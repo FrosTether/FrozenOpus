@@ -42,7 +42,7 @@ try {
 
   await shot(ann, '1-empty');
   await ann.locator('.item').first().click();
-  await ann.getByLabel('Your name').fill('Ann');
+  await ann.getByLabel('yourname.qoin.me').fill('Ann');
   await tap(ann, 'Next');
   await ann.getByLabel('Room name').fill('Movie night');
   await ann.getByLabel('PIN, 4 to 12 digits').fill('4821');
@@ -59,7 +59,7 @@ try {
 
   const comeIn = async pin => {
     await bo.locator('.item').nth(1).click();
-    if (await bo.getByLabel('Your name').count()) { await bo.getByLabel('Your name').fill('Bo'); await tap(bo, 'Next'); }
+    if (await bo.getByLabel('yourname.qoin.me').count()) { await bo.getByLabel('yourname.qoin.me').fill('bo'); await tap(bo, 'Next'); }
     await bo.getByLabel('Room code').fill(invitation.replace(/\n/g, ' '));
     await bo.getByLabel('PIN').fill(pin);
     await tap(bo, 'Join');
@@ -112,7 +112,7 @@ try {
   // Removing Bo takes the room off Bo's phone.
   await ann.locator('.room').click();
   await ann.locator('.bar .about').click();
-  await tap(ann, 'Remove Bo');
+  await tap(ann, 'Remove bo.qoin.me');
   await ann.getByLabel('New PIN, 4 to 12 digits').fill('9999');
   await tap(ann, 'Remove');
   await bo.getByText('You were removed from Movie night.').waitFor();
@@ -128,7 +128,7 @@ try {
   await tap(ann, 'Confirm');
   await ann.getByLabel('Their phone number').fill('202 555 0102');
   await tap(ann, 'Invite');
-  await bo.getByText('Ann invites you to this room').waitFor();
+  await bo.getByText('ann.qoin.me invites you to this room').waitFor();
   await shot(bo, '6-invited');
   await tap(bo, 'Join Movie night');
   await bo.locator('.room', { hasText: 'Movie night' }).waitFor();

@@ -46,6 +46,8 @@ public final class SignalChannel {
   }
 
   private static ByteBuffer reader(byte[] frame) {
+    if (WireProfile.identify(frame) != WireProfile.FROZEN_LSG1 || frame.length < 8)
+      throw new SecurityException("Incompatible protocol");
     ByteBuffer in=ByteBuffer.wrap(frame);
     if (in.getInt()!=VERSION) throw new SecurityException("Incompatible protocol");
     return in;

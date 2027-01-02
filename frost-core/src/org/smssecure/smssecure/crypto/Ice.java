@@ -41,6 +41,8 @@ public final class Ice {
   public static Ice parse(byte[] file, boolean inOpus) {
     if (file == null || file.length < 17 || file.length > MAX + 16)
       throw new IllegalArgumentException("Invalid ICE size");
+    if (WireProfile.identify(file) != WireProfile.FROZEN_ICE1)
+      throw new IllegalArgumentException("Unsupported ICE");
     ByteBuffer b = ByteBuffer.wrap(file);
     if (b.getInt() != MAGIC || b.get() != 1) throw new IllegalArgumentException("Unsupported ICE");
     int kind = b.get();
